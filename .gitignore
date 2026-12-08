@@ -1,6 +1,45 @@
-.env
+# Python
 __pycache__/
 *.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs
+logs/
+*.log
+
+# Generated CSV exports
+*.csv
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build
+build/
+dist/
+*.egg-info/
+
+# Test
 .pytest_cache/
-logs/*.log
-metadata/orbis_metadata.csv
+.coverage
+
+# Secrets
+*.pem
+*.key
+secrets.json
