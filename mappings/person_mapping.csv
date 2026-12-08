@@ -1,0 +1,13 @@
+source_table,source_column,target_table,target_column,transform,notes
+,,person,person_id,,Required: select and map the ORBIS patient identifier
+,,person,gender_concept_id,,Required: map source gender to an OMOP concept; use 0 when unknown
+,,person,year_of_birth,,Required: derive from date of birth when available
+,,person,month_of_birth,,Optional: derive from date of birth when available
+,,person,day_of_birth,,Optional: derive from date of birth when available
+,,person,birth_datetime,,Optional: retain source date/time of birth when permitted
+,,person,race_concept_id,,Required: map to an OMOP concept; use 0 when unknown
+,,person,ethnicity_concept_id,,Required: map to an OMOP concept; use 0 when unknown
+,,person,person_source_value,,Optional: retain the source patient identifier as permitted
+,,person,gender_source_value,,Optional: retain the original source gender value
+,,person,race_source_value,,Optional: retain the original source race value
+,,person,ethnicity_source_value,,Optional: retain the original source ethnicity value
