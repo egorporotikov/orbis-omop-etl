@@ -5,7 +5,7 @@ from datetime import date
 
 import pandas as pd
 
-from transform.person_transform import transform_person
+from transform.person_transform import OMOP_PERSON_COLUMNS, transform_person
 from validation.person_validation import validate_person_records
 
 
@@ -39,6 +39,8 @@ class PersonTransformTests(unittest.TestCase):
         self.assertEqual(person["person_id"].iloc[0], "001")
         self.assertEqual(person["race_concept_id"].tolist(), [0] * 6)
         self.assertEqual(person["ethnicity_concept_id"].tolist(), [0] * 6)
+        self.assertEqual(person.columns.tolist(), list(OMOP_PERSON_COLUMNS))
+        self.assertNotIn("storno_datum", person.columns)
 
     def test_custom_gender_mapping_overrides_default(self) -> None:
         source = pd.DataFrame(

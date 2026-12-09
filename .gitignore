@@ -43,3 +43,22 @@ dist/
 *.pem
 *.key
 secrets.json
+
+# Patient data
+data/input/
+data/output/
+
+# Credentials
+.env
+.env.*
+
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Logs
+logs/
+*.log

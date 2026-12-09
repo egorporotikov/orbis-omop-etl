@@ -27,13 +27,23 @@ def validate_person_dataframe(person: pd.DataFrame) -> None:
         raise ValueError("PERSON person_id values must be unique within the input batch")
 
 
+def get_cancelled_mask(source: pd.DataFrame) -> pd.Series:
+    """Return a boolean mask for source rows with a nonblank cancellation date."""
+    if "storno_datum" not in source.columns:
+        return pd.Series(False, index=source.index, dtype=bool)
+    cancellation_values = source["storno_datum"].astype("string").str.strip()
+    return (cancellation_values.notna() & cancellation_values.ne("").fillna(False)).astype(bool)
+
+
 def validate_person_records(
     source: pd.DataFrame,
     person: pd.DataFrame,
     earliest_birth_date: date = date(1900, 1, 1),
     as_of_date: date | None = None,
+    exclude_cancelled: bool = False,
+    report_cancelled: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split transformed records into valid rows and a source-row quality report."""
+    """Split valid PERSON rows from quality issues and optionally report cancellations."""
     if len(source) != len(person) or not source.index.equals(person.index):
         raise ValueError("Source and transformed PERSON rows must have matching indexes")
     if "gebdat" not in source.columns:
@@ -43,6 +53,7 @@ def validate_person_records(
 
     reference_date = as_of_date or date.today()
     parsed_birth_dates = parse_birth_dates(source["gebdat"]).dt.date
+    cancelled_mask = get_cancelled_mask(source)
     normalized_ids = person["person_id"].astype("string").str.strip()
     missing_ids = normalized_ids.isna() | normalized_ids.eq("")
     duplicate_ids = normalized_ids.duplicated(keep=False) & ~missing_ids
@@ -68,16 +79,44 @@ def validate_person_records(
         elif birth_date > reference_date:
             issues.append(f"birth date after {reference_date.isoformat()}")
 
-    invalid_positions = [
-        position for position, issues in enumerate(issues_by_position) if issues
+    report_positions = [
+        position
+        for position, issues in enumerate(issues_by_position)
+        if issues or (report_cancelled and cancelled_mask.iloc[position])
     ]
     valid_positions = [
-        position for position, issues in enumerate(issues_by_position) if not issues
+        position
+        for position, issues in enumerate(issues_by_position)
+        if not issues and not (exclude_cancelled and cancelled_mask.iloc[position])
     ]
 
-    quality_report = source.iloc[invalid_positions].copy().reset_index(drop=True)
+    quality_report = source.iloc[report_positions].copy().reset_index(drop=True)
+    quality_report["source_record_number"] = [position + 1 for position in report_positions]
+    quality_report["is_cancelled"] = [
+        bool(cancelled_mask.iloc[position]) for position in report_positions
+    ]
+    quality_report["record_status"] = [
+        (
+            "invalid_and_cancelled"
+            if issues_by_position[position] and cancelled_mask.iloc[position]
+            else "invalid"
+            if issues_by_position[position]
+            else "cancelled_excluded"
+            if exclude_cancelled
+            else "cancelled_retained"
+        )
+        for position in report_positions
+    ]
     quality_report["quality_issues"] = [
-        "; ".join(issues_by_position[position]) for position in invalid_positions
+        "; ".join(
+            issues_by_position[position]
+            + (
+                ["cancelled source record"]
+                if report_cancelled and cancelled_mask.iloc[position]
+                else []
+            )
+        )
+        for position in report_positions
     ]
     valid_person = person.iloc[valid_positions].copy().reset_index(drop=True)
     return valid_person, quality_report

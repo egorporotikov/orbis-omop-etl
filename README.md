@@ -5,9 +5,11 @@ ETL pipeline for mapping ORBIS data to OMOP CDM.
 ## PERSON CSV transformation
 
 The CSV-only PERSON workflow reads `persnr`, `gebdat`, `geschlecht` and, when
-present, `sex` with pandas. It writes OMOP PERSON columns for `dev_omop.person`
-to a CSV; it does not connect to or modify PostgreSQL. `persnr` is retained as
-both `person_id` and `person_source_value` so leading zeroes are preserved.
+present, `sex`, plus optional `storno_datum` with pandas. It writes all 18
+OMOP PERSON columns for `dev_omop.person` to a CSV; it does not connect to or
+modify PostgreSQL. `storno_datum` is used only for cancellation handling and
+is never included in the PERSON output. `persnr` is retained as both
+`person_id` and `person_source_value` so leading zeroes are preserved.
 
 Run it from the repository root:
 
@@ -38,6 +40,16 @@ future-of-today birth dates are excluded from the PERSON output and recorded
 with their source columns and `quality_issues` in the quality report. Missing
 birth dates are never imputed. Rows with missing or duplicate `persnr` values
 are also reported; every row in a duplicate identifier group is rejected.
+
+Rows with a nonblank `storno_datum` are detected as cancelled. They are kept
+by default and listed in the quality report. Pass `--exclude-cancelled` to
+exclude them, or `--no-report-cancelled` to omit otherwise-valid cancelled
+rows from the report. The report starts with summary rows (`dq_report_section`
+`summary`) containing source, cancelled, excluded, invalid, and written-row
+counts; detailed records use `dq_report_section` `record`. No values are
+invented for PERSON attributes absent from the source: the output retains the
+18-column OMOP shape, using nulls for unavailable values and concept ID 0 for
+unknown source concepts. Existing gender mappings are unchanged.
 
 Run the unit tests with:
 
@@ -79,3 +91,30 @@ Run all unit tests with:
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+### PostgreSQL integration tests
+
+The pytest integration suite is opt-in. It skips unless both
+`PERSON_LOADER_POSTGRES_INTEGRATION=1` and
+`PERSON_LOADER_TEST_DATABASE_URL` are set. Use a disposable PostgreSQL test
+database and a role allowed to create and drop schemas. Do not point the test
+URL at production.
+
+Install the development dependencies and configure the test connection in
+your shell (do not commit credentials):
+
+```powershell
+python -m pip install -r requirements-dev.txt
+$env:PERSON_LOADER_TEST_DATABASE_URL = "postgresql+psycopg://<user>:<password>@localhost:5432/<disposable_test_db>"
+$env:PERSON_LOADER_POSTGRES_INTEGRATION = "1"
+python -m pytest -m postgres_integration -v
+Remove-Item Env:\PERSON_LOADER_POSTGRES_INTEGRATION
+Remove-Item Env:\PERSON_LOADER_TEST_DATABASE_URL
+```
+
+Each test creates a fresh `person_loader_test_<random-id>` schema, uses
+synthetic records, then drops only that schema. Tests always pass this generated
+schema explicitly to the loader; they never read, write, truncate, or drop
+`dev_omop.person`. The rollback test adds a temporary constraint only to its
+disposable test table. Without opt-in, `python -m pytest` skips these database
+tests and runs the local tests normally.

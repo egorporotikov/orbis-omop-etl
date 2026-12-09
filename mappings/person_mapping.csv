@@ -7,7 +7,13 @@ source_table,source_column,target_table,target_column,transform,notes
 ,,person,birth_datetime,,Optional: retain source date/time of birth when permitted
 ,,person,race_concept_id,,Required: map to an OMOP concept; use 0 when unknown
 ,,person,ethnicity_concept_id,,Required: map to an OMOP concept; use 0 when unknown
+,,person,location_id,,Optional: null when no location mapping is available
+,,person,provider_id,,Optional: null when no provider mapping is available
+,,person,care_site_id,,Optional: null when no care site mapping is available
 ,,person,person_source_value,,Optional: retain the source patient identifier as permitted
 ,,person,gender_source_value,,Optional: retain the original source gender value
+,,person,gender_source_concept_id,,Use 0 when the source concept is unknown
 ,,person,race_source_value,,Optional: retain the original source race value
+,,person,race_source_concept_id,,Use 0 when the source concept is unknown
 ,,person,ethnicity_source_value,,Optional: retain the original source ethnicity value
+,,person,ethnicity_source_concept_id,,Use 0 when the source concept is unknown

@@ -15,6 +15,26 @@ DEFAULT_GENDER_MAPPING = {
 }
 
 REQUIRED_SOURCE_COLUMNS = {"persnr", "gebdat", "geschlecht"}
+OMOP_PERSON_COLUMNS = (
+    "person_id",
+    "gender_concept_id",
+    "year_of_birth",
+    "month_of_birth",
+    "day_of_birth",
+    "birth_datetime",
+    "race_concept_id",
+    "ethnicity_concept_id",
+    "location_id",
+    "provider_id",
+    "care_site_id",
+    "person_source_value",
+    "gender_source_value",
+    "gender_source_concept_id",
+    "race_source_value",
+    "race_source_concept_id",
+    "ethnicity_source_value",
+    "ethnicity_source_concept_id",
+)
 
 
 def parse_birth_dates(values: pd.Series) -> pd.Series:
@@ -52,10 +72,19 @@ def transform_person(
             "year_of_birth": birth_dates.dt.year.astype("Int64"),
             "month_of_birth": birth_dates.dt.month.astype("Int64"),
             "day_of_birth": birth_dates.dt.day.astype("Int64"),
+            "birth_datetime": pd.NaT,
             "race_concept_id": 0,
             "ethnicity_concept_id": 0,
+            "location_id": pd.NA,
+            "provider_id": pd.NA,
+            "care_site_id": pd.NA,
             "person_source_value": person_id,
             "gender_source_value": gender_source_value,
+            "gender_source_concept_id": 0,
+            "race_source_value": pd.NA,
+            "race_source_concept_id": 0,
+            "ethnicity_source_value": pd.NA,
+            "ethnicity_source_concept_id": 0,
         },
         index=source.index,
-    )
+    ).loc[:, OMOP_PERSON_COLUMNS]

@@ -14,5 +14,6 @@ def extract_patient_csv(path: str | Path) -> pd.DataFrame:
             "gebdat": "string",
             "geschlecht": "string",
             "sex": "string",
+            "storno_datum": "string",
         },
     )
