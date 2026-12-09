@@ -10,6 +10,323 @@ from validation.person_validation import validate_person_records
 
 
 class PersonTransformTests(unittest.TestCase):
+    def test_exact_omop_person_contract_defaults_and_storno_exclusion(self) -> None:
+        expected_columns = [
+            "person_id",
+            "gender_concept_id",
+            "year_of_birth",
+            "month_of_birth",
+            "day_of_birth",
+            "birth_datetime",
+            "race_concept_id",
+            "ethnicity_concept_id",
+            "location_id",
+            "provider_id",
+            "care_site_id",
+            "person_source_value",
+            "gender_source_value",
+            "gender_source_concept_id",
+            "race_source_value",
+            "race_source_concept_id",
+            "ethnicity_source_value",
+            "ethnicity_source_concept_id",
+        ]
+        source = pd.DataFrame(
+            {
+                "persnr": ["001"],
+                "gebdat": ["1980-12-31"],
+                "geschlecht": ["M"],
+                "storno_datum": ["2020-01-02"],
+            }
+        )
+
+        person = transform_person(source)
+
+        self.assertEqual(person.columns.tolist(), expected_columns)
+        self.assertNotIn("storno_datum", person.columns)
+        self.assertEqual(person.loc[0, "person_id"], "001")
+        self.assertEqual(person.loc[0, "person_source_value"], "001")
+        self.assertEqual(person.loc[0, "gender_source_value"], "M")
+        self.assertEqual(person.loc[0, "gender_concept_id"], 8507)
+        self.assertEqual(
+            (
+                person.loc[0, "year_of_birth"],
+                person.loc[0, "month_of_birth"],
+                person.loc[0, "day_of_birth"],
+            ),
+            (1980, 12, 31),
+        )
+        self.assertTrue(pd.isna(person.loc[0, "birth_datetime"]))
+        self.assertEqual(person.loc[0, "race_concept_id"], 0)
+        self.assertEqual(person.loc[0, "ethnicity_concept_id"], 0)
+        self.assertEqual(person.loc[0, "gender_source_concept_id"], 0)
+        self.assertEqual(person.loc[0, "race_source_concept_id"], 0)
+        self.assertEqual(person.loc[0, "ethnicity_source_concept_id"], 0)
+        for column in (
+            "location_id",
+            "provider_id",
+            "care_site_id",
+            "race_source_value",
+            "ethnicity_source_value",
+        ):
+            self.assertTrue(pd.isna(person.loc[0, column]), column)
+
+    def test_all_default_gender_mappings_and_unknown_fallback(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": [str(index) for index in range(8)],
+                "gebdat": ["1980-12-31"] * 8,
+                "geschlecht": ["M", "W", "U", "D", "X", "", None, "other"],
+            }
+        )
+
+        person = transform_person(source)
+
+        self.assertEqual(
+            person["gender_concept_id"].tolist(),
+            [8507, 8532, 0, 0, 0, 0, 0, 0],
+        )
+
+    def test_leading_zero_person_ids_remain_distinct_in_transform_and_validation(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["001", "1"],
+                "gebdat": ["1980-12-31", "1981-01-02"],
+                "geschlecht": ["M", "W"],
+            }
+        )
+        transformed = transform_person(source)
+
+        valid, report = validate_person_records(
+            source,
+            transformed,
+            as_of_date=date(2020, 12, 31),
+        )
+
+        self.assertEqual(transformed["person_id"].tolist(), ["001", "1"])
+        self.assertEqual(valid["person_id"].tolist(), ["001", "1"])
+        self.assertTrue(report.empty)
+
+    def test_missing_and_blank_person_ids_are_rejected_after_trimming(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": [None, "", "   ", " alpha "],
+                "gebdat": ["1980-12-31"] * 4,
+                "geschlecht": ["M"] * 4,
+            }
+        )
+        transformed = transform_person(source)
+
+        valid, report = validate_person_records(
+            source,
+            transformed,
+            as_of_date=date(2020, 12, 31),
+        )
+
+        self.assertTrue(pd.isna(transformed["person_id"].iloc[0]))
+        self.assertEqual(transformed["person_id"].iloc[1:].tolist(), ["", "", "alpha"])
+        self.assertEqual(valid["person_id"].tolist(), ["alpha"])
+        self.assertEqual(report["quality_issues"].tolist(), ["missing person identifier"] * 3)
+
+    def test_duplicate_person_ids_are_detected_after_whitespace_normalization(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": [" DUP ", "DUP"],
+                "gebdat": ["1980-12-31", "1981-01-01"],
+                "geschlecht": ["M", "W"],
+            }
+        )
+
+        valid, report = validate_person_records(
+            source,
+            transform_person(source),
+            as_of_date=date(2020, 12, 31),
+        )
+
+        self.assertTrue(valid.empty)
+        self.assertEqual(
+            report["quality_issues"].tolist(),
+            ["duplicate person identifier", "duplicate person identifier"],
+        )
+
+    def test_alphanumeric_and_out_of_int64_range_person_ids_are_accepted(self) -> None:
+        identifiers = [
+            "patient-A7",
+            "9223372036854775808",
+            "-9223372036854775809",
+        ]
+        source = pd.DataFrame(
+            {
+                "persnr": identifiers,
+                "gebdat": ["1980-12-31"] * len(identifiers),
+                "geschlecht": ["M"] * len(identifiers),
+            }
+        )
+        transformed = transform_person(source)
+
+        valid, report = validate_person_records(
+            source,
+            transformed,
+            as_of_date=date(2020, 12, 31),
+        )
+
+        self.assertEqual(transformed["person_id"].tolist(), identifiers)
+        self.assertEqual(valid["person_id"].tolist(), identifiers)
+        self.assertTrue(report.empty)
+
+    def test_gender_mapping_normalizes_codes_but_preserves_source_values(self) -> None:
+        source_codes = [" m ", " w ", "u", "unknown", "  "]
+        source = pd.DataFrame(
+            {
+                "persnr": [str(index) for index in range(len(source_codes))],
+                "gebdat": ["1980-12-31"] * len(source_codes),
+                "geschlecht": source_codes,
+            }
+        )
+
+        person = transform_person(source)
+
+        self.assertEqual(person["gender_concept_id"].tolist(), [8507, 8532, 0, 0, 0])
+        self.assertEqual(person["gender_source_value"].tolist(), source_codes)
+
+    def test_custom_gender_mapping_normalizes_mapping_keys_and_source_codes(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2"],
+                "gebdat": ["1980-12-31"] * 2,
+                "geschlecht": [" f ", "M"],
+            }
+        )
+
+        person = transform_person(source, gender_mapping={" f ": 1234, " m ": 5678})
+
+        self.assertEqual(person["gender_concept_id"].tolist(), [1234, 5678])
+
+    def test_sex_fallback_applies_to_missing_but_not_blank_gender_values(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2", "3"],
+                "gebdat": ["1980-12-31"] * 3,
+                "geschlecht": [None, "", "  "],
+                "sex": ["W", "M", "W"],
+            }
+        )
+
+        person = transform_person(source)
+
+        # Current behavior: fallback fills nulls only; blank values map to unknown.
+        self.assertEqual(person["gender_concept_id"].tolist(), [8532, 0, 0])
+        self.assertEqual(person["gender_source_value"].iloc[0], "W")
+        self.assertEqual(person["gender_source_value"].iloc[1], "")
+        self.assertEqual(person["gender_source_value"].iloc[2], "  ")
+
+    def test_iso_german_and_ambiguous_dates_follow_dayfirst_parsing(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2", "3"],
+                "gebdat": ["2020-02-29", "29.02.2020", "01/02/2020"],
+                "geschlecht": ["M"] * 3,
+            }
+        )
+        transformed = transform_person(source)
+
+        valid, report = validate_person_records(
+            source,
+            transformed,
+            as_of_date=date(2021, 12, 31),
+        )
+
+        self.assertEqual(
+            list(
+                zip(
+                    transformed["year_of_birth"].tolist(),
+                    transformed["month_of_birth"].tolist(),
+                    transformed["day_of_birth"].tolist(),
+                )
+            ),
+            [(2020, 2, 29), (2020, 2, 29), (2020, 2, 1)],
+        )
+        self.assertEqual(valid["person_id"].tolist(), ["1", "2", "3"])
+        self.assertTrue(report.empty)
+
+    def test_invalid_leap_days_and_missing_or_blank_birth_dates_are_reported(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2", "3", "4", "5"],
+                "gebdat": [None, "", "  ", "29.02.2019", "2019-02-29"],
+                "geschlecht": ["M"] * 5,
+            }
+        )
+
+        valid, report = validate_person_records(
+            source,
+            transform_person(source),
+            as_of_date=date(2020, 12, 31),
+        )
+
+        self.assertTrue(valid.empty)
+        self.assertEqual(
+            report["quality_issues"].tolist(),
+            [
+                "missing birth date",
+                "missing birth date",
+                "missing birth date",
+                "invalid birth date",
+                "invalid birth date",
+            ],
+        )
+
+    def test_birth_date_cutoff_is_inclusive_and_future_dates_are_rejected(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2", "3", "4"],
+                "gebdat": [
+                    "1899-12-31",
+                    "1900-01-01",
+                    "2020-12-31",
+                    "2021-01-01",
+                ],
+                "geschlecht": ["M"] * 4,
+            }
+        )
+
+        valid, report = validate_person_records(
+            source,
+            transform_person(source),
+            as_of_date=date(2020, 12, 31),
+        )
+
+        self.assertEqual(valid["person_id"].tolist(), ["2", "3"])
+        self.assertEqual(
+            report["quality_issues"].tolist(),
+            [
+                "birth date before 1900-01-01",
+                "birth date after 2020-12-31",
+            ],
+        )
+
+    def test_null_empty_and_whitespace_cancellation_values_are_not_cancelled(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2", "3", "4"],
+                "gebdat": ["1980-12-31"] * 4,
+                "geschlecht": ["M"] * 4,
+                "storno_datum": [None, "", "  ", "2020-01-15"],
+            }
+        )
+
+        valid, report = validate_person_records(
+            source,
+            transform_person(source),
+            as_of_date=date(2020, 12, 31),
+        )
+
+        self.assertEqual(valid["person_id"].tolist(), ["1", "2", "3", "4"])
+        self.assertEqual(report["persnr"].tolist(), ["4"])
+        self.assertEqual(report["is_cancelled"].tolist(), [True])
+        self.assertEqual(report["record_status"].tolist(), ["cancelled_retained"])
+
+
     def test_maps_genders_and_extracts_german_birth_date_components(self) -> None:
         source = pd.DataFrame(
             {

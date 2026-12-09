@@ -11,6 +11,39 @@ from run_person_csv_etl import run_person_csv_etl
 
 
 class PersonCsvEtlTests(unittest.TestCase):
+    def test_missing_optional_cancellation_column_is_treated_as_not_cancelled(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            input_path = directory / "source.csv"
+            output_path = directory / "person.csv"
+            report_path = directory / "quality_report.csv"
+            pd.DataFrame(
+                {
+                    "persnr": ["0100", "0101"],
+                    "gebdat": ["1980-12-31", "1981-01-02"],
+                    "geschlecht": ["M", "W"],
+                }
+            ).to_csv(input_path, index=False)
+
+            counts = run_person_csv_etl(
+                input_path,
+                output_path,
+                report_path,
+                as_of_date=date(2020, 12, 31),
+            )
+
+            person = pd.read_csv(output_path, dtype={"person_id": "string"})
+            quality_report = pd.read_csv(report_path)
+            statistics = quality_report.loc[
+                quality_report["dq_report_section"] == "summary"
+            ].set_index("dq_statistic")["dq_statistic_value"]
+            self.assertEqual(counts, (2, 0))
+            self.assertEqual(person["person_id"].tolist(), ["0100", "0101"])
+            self.assertEqual(statistics["source_records"], 2)
+            self.assertEqual(statistics["cancelled_records"], 0)
+            self.assertEqual(statistics["invalid_records"], 0)
+            self.assertEqual(statistics["person_records_written"], 2)
+
     def test_writes_valid_person_rows_and_separate_quality_report(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             directory = Path(temporary_directory)
@@ -121,6 +154,115 @@ class PersonCsvEtlTests(unittest.TestCase):
             self.assertEqual(statistics["cancellation_reporting_enabled"], 0)
             self.assertEqual(statistics["cancelled_records_excluded"], 1)
             self.assertEqual(statistics["cancelled_records_in_detail_report"], 0)
+
+    def test_cancellation_options_and_quality_counts_for_all_combinations(self) -> None:
+        source_rows = pd.DataFrame(
+            {
+                "persnr": ["0200", "0201", "0202", "0203", "0204", "0205"],
+                "gebdat": [
+                    "1980-12-31",
+                    "1980-12-31",
+                    "1980-12-31",
+                    "1980-12-31",
+                    "not-a-date",
+                    "not-a-date",
+                ],
+                "geschlecht": ["M", "W", "U", "D", "X", "M"],
+                "storno_datum": [None, "", "  ", "2020-01-15", "2020-01-15", None],
+            }
+        )
+        expected_cases = {
+            (False, False): (4, 2, ["0204", "0205"], ["invalid_and_cancelled", "invalid"], 1),
+            (False, True): (
+                4,
+                3,
+                ["0203", "0204", "0205"],
+                ["cancelled_retained", "invalid_and_cancelled", "invalid"],
+                2,
+            ),
+            (True, False): (3, 2, ["0204", "0205"], ["invalid_and_cancelled", "invalid"], 1),
+            (True, True): (
+                3,
+                3,
+                ["0203", "0204", "0205"],
+                ["cancelled_excluded", "invalid_and_cancelled", "invalid"],
+                2,
+            ),
+        }
+
+        for (exclude_cancelled, report_cancelled), expected in expected_cases.items():
+            with self.subTest(
+                exclude_cancelled=exclude_cancelled,
+                report_cancelled=report_cancelled,
+            ):
+                (
+                    expected_person_count,
+                    expected_detail_count,
+                    expected_ids,
+                    expected_statuses,
+                    expected_cancelled_in_detail,
+                ) = expected
+                with tempfile.TemporaryDirectory() as temporary_directory:
+                    directory = Path(temporary_directory)
+                    input_path = directory / "source.csv"
+                    output_path = directory / "person.csv"
+                    report_path = directory / "quality_report.csv"
+                    source_rows.to_csv(input_path, index=False)
+
+                    counts = run_person_csv_etl(
+                        input_path,
+                        output_path,
+                        report_path,
+                        as_of_date=date(2020, 12, 31),
+                        exclude_cancelled=exclude_cancelled,
+                        report_cancelled=report_cancelled,
+                    )
+
+                    person = pd.read_csv(output_path, dtype={"person_id": "string"})
+                    quality_report = pd.read_csv(
+                        report_path,
+                        dtype={"persnr": "string"},
+                    )
+                    details = quality_report.loc[
+                        quality_report["dq_report_section"] == "record"
+                    ]
+                    summary = quality_report.loc[
+                        quality_report["dq_report_section"] == "summary"
+                    ].set_index("dq_statistic")["dq_statistic_value"]
+
+                    self.assertEqual(counts, (expected_person_count, expected_detail_count))
+                    self.assertEqual(
+                        person["person_id"].tolist(),
+                        ["0200", "0201", "0202"]
+                        + ([] if exclude_cancelled else ["0203"]),
+                    )
+                    self.assertEqual(details["persnr"].tolist(), expected_ids)
+                    self.assertEqual(details["record_status"].tolist(), expected_statuses)
+                    self.assertEqual(summary["source_records"], 6)
+                    self.assertEqual(summary["cancelled_records"], 2)
+                    self.assertEqual(
+                        summary["cancellation_reporting_enabled"],
+                        int(report_cancelled),
+                    )
+                    self.assertEqual(summary["exclude_cancelled_enabled"], int(exclude_cancelled))
+                    self.assertEqual(
+                        summary["cancelled_records_excluded"],
+                        2 if exclude_cancelled else 0,
+                    )
+                    self.assertEqual(
+                        summary["cancelled_records_in_detail_report"],
+                        expected_cancelled_in_detail,
+                    )
+                    self.assertEqual(summary["invalid_records"], 2)
+                    self.assertEqual(summary["person_records_written"], expected_person_count)
+                    self.assertEqual(
+                        details.loc[details["persnr"] == "0204", "quality_issues"].iloc[0],
+                        (
+                            "invalid birth date; cancelled source record"
+                            if report_cancelled
+                            else "invalid birth date"
+                        ),
+                    )
 
 
 if __name__ == "__main__":

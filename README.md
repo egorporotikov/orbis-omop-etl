@@ -57,6 +57,40 @@ Run the unit tests with:
 python -m unittest discover -s tests -v
 ```
 
+## VISIT_OCCURRENCE CSV transformation
+
+The CSV-only VISIT_OCCURRENCE workflow reads a `fall` export containing
+`fallid`, `persnr`, `aufndat`, `entldat`, and `falltyp`, plus a `fall_status`
+export containing `fallid` and `fallstatusid`. It writes the standard
+17-column OMOP CDM v5.4 VISIT_OCCURRENCE shape and a detailed quality report.
+It does not connect to or modify a database.
+
+Run it from the repository root:
+
+```powershell
+python run_visit_occurrence_csv_etl.py `
+  --fall-csv data\fall.csv `
+  --fall-status-csv data\fall_status.csv `
+  --output-csv output\visit_occurrence.csv `
+  --quality-report-csv output\visit_occurrence_quality_report.csv
+```
+
+Only completed cases (`falltyp = 2`) are considered. Status rows are aggregated
+by normalized `fallid`: status 11 takes precedence and maps to visit concept
+9201; otherwise status 1 maps to 9202. Other status combinations, including a
+completed case with no matching status rows, are excluded as pending
+classification. Status rows with no matching fall are reported as unmatched.
+Repeated `fallid` values in the fall export are rejected as invalid, while
+repeated status rows do not create additional visits.
+
+Identifiers are normalized as signed 32-bit OMOP integers, so leading zeroes
+are treated as padding; the raw `fallid` text is retained in
+`visit_source_value`. Dates and timestamps use the PERSON pipeline's day-first
+parsing convention. A missing end timestamp is left null; invalid dates,
+missing start timestamps, and end timestamps before start are reported as
+invalid. Unavailable concept IDs use 0; unavailable optional references and
+source values are null.
+
 ## PERSON PostgreSQL load
 
 The loader reads database credentials from the project `.env` using the
