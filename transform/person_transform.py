@@ -1,17 +1,61 @@
 """Transformation helpers for the OMOP PERSON table."""
 
+from collections.abc import Mapping
+
 import pandas as pd
+
+
+DEFAULT_GENDER_MAPPING = {
+    "M": 8507,
+    "W": 8532,
+    "U": 0,
+    "D": 0,
+    "X": 0,
+    "": 0,
+}
+
+REQUIRED_SOURCE_COLUMNS = {"persnr", "gebdat", "geschlecht"}
+
+
+def parse_birth_dates(values: pd.Series) -> pd.Series:
+    """Parse ORBIS dates, preferring German day-first formats."""
+    return pd.to_datetime(values, format="mixed", dayfirst=True, errors="coerce")
 
 
 def transform_person(
     source: pd.DataFrame,
-    column_mapping: dict[str, str],
+    gender_mapping: Mapping[str, int] | None = None,
 ) -> pd.DataFrame:
-    """Rename configured source columns to OMOP PERSON column names."""
-    missing = sorted(set(column_mapping.values()) - set(source.columns))
+    """Transform ORBIS patient rows into OMOP PERSON columns."""
+    missing = sorted(REQUIRED_SOURCE_COLUMNS - set(source.columns))
     if missing:
-        raise ValueError(f"Mapped source columns are missing: {', '.join(missing)}")
+        raise ValueError(f"Source data is missing required columns: {', '.join(missing)}")
 
-    return source.loc[:, list(column_mapping.values())].rename(
-        columns={source_name: target_name for target_name, source_name in column_mapping.items()}
+    mapping = dict(DEFAULT_GENDER_MAPPING)
+    if gender_mapping is not None:
+        mapping.update(
+            {str(code).strip().upper(): concept_id for code, concept_id in gender_mapping.items()}
+        )
+
+    person_id = source["persnr"].astype("string").str.strip()
+    gender_source_value = source["geschlecht"].astype("string")
+    if "sex" in source.columns:
+        gender_source_value = gender_source_value.fillna(source["sex"].astype("string"))
+
+    normalized_gender = gender_source_value.fillna("").str.strip().str.upper()
+    birth_dates = parse_birth_dates(source["gebdat"])
+
+    return pd.DataFrame(
+        {
+            "person_id": person_id,
+            "gender_concept_id": normalized_gender.map(mapping).fillna(0).astype("int64"),
+            "year_of_birth": birth_dates.dt.year.astype("Int64"),
+            "month_of_birth": birth_dates.dt.month.astype("Int64"),
+            "day_of_birth": birth_dates.dt.day.astype("Int64"),
+            "race_concept_id": 0,
+            "ethnicity_concept_id": 0,
+            "person_source_value": person_id,
+            "gender_source_value": gender_source_value,
+        },
+        index=source.index,
     )
