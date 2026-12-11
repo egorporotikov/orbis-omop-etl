@@ -1,0 +1,42 @@
+source_metadata:
+  source_system: ORBIS
+  source_reference: orbis.falltypen
+  rule_version: "1.0"
+
+decision_metadata:
+  decision_status: PROPOSED
+  approval_status: PENDING_REVIEW
+  reviewer:
+  reviewed_at:
+
+rules:
+  "0":
+    action: DEFER
+    reason: planned_case
+  "1":
+    action: DEFER
+    reason: current_case
+  "2":
+    action: INCLUDE
+    reason: discharged_case
+  "3":
+    action: EXCLUDE
+    reason: cancelled_case
+  "5":
+    action: PENDING_REVIEW
+    reason: historical_import
+  # This is project-defined out-of-scope behavior, not a verified lookup value.
+  "7":
+    action: OUT_OF_SCOPE
+    reason: billing_case
+
+unknown_rule:
+  action: PENDING_REVIEW
+  reason: unknown_falltyp
+
+missing_rule:
+  action: PENDING_REVIEW
+  reason: missing_falltyp
+
+proposed_future_actions:
+  "5": INCLUDE_IF_VALID

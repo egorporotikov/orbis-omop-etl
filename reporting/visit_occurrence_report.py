@@ -1,10 +1,92 @@
 """Quality report generation for the VISIT_OCCURRENCE CSV pipeline."""
 
+import logging
 from pathlib import Path
 
 import pandas as pd
 
 from validation.visit_occurrence_validation import QUALITY_RECORD_COLUMNS
+
+
+DIAGNOSTIC_GROUP_COLUMNS = (
+    "record_type",
+    "record_status",
+    "quality_issues",
+)
+
+
+def summarize_visit_occurrence_quality(
+    quality_records: pd.DataFrame,
+) -> tuple[dict[str, int], pd.DataFrame]:
+    """Return aggregate metrics and quality-issue group counts without row details."""
+    required_columns = {
+        *DIAGNOSTIC_GROUP_COLUMNS,
+        "aufndat",
+        "entldat",
+        "falltyp",
+    }
+    missing_columns = sorted(required_columns - set(quality_records.columns))
+    if missing_columns:
+        raise ValueError(
+            "VISIT_OCCURRENCE quality records are missing columns: "
+            + ", ".join(missing_columns)
+        )
+
+    falls = quality_records.loc[quality_records["record_type"] == "fall"]
+    issues = falls["quality_issues"].astype("string").fillna("")
+    statuses = falls["record_status"]
+    missing_start = _missing_source_values(falls["aufndat"])
+    missing_end = _missing_source_values(falls["entldat"])
+    metrics = {
+        "included_visits": int(statuses.eq("included").sum()),
+        "excluded_visits": int(statuses.eq("excluded").sum()),
+        "invalid_visits": int(statuses.eq("invalid").sum()),
+        "pending_classification": int(statuses.eq("pending_classification").sum()),
+        "missing_start_dates": int(missing_start.sum()),
+        "missing_end_dates": int(missing_end.sum()),
+        "unsupported_falltyp_values": int(
+            issues.str.contains("falltyp is not 2", regex=False, na=False).sum()
+        ),
+        "missing_classification_statuses": int(
+            issues.str.contains("no matching fall_status rows", regex=False, na=False).sum()
+        ),
+    }
+    grouped_counts = (
+        quality_records.groupby(list(DIAGNOSTIC_GROUP_COLUMNS), dropna=False)
+        .size()
+        .rename("record_count")
+        .reset_index()
+        .sort_values(list(DIAGNOSTIC_GROUP_COLUMNS), kind="stable", na_position="last")
+        .reset_index(drop=True)
+    )
+    return metrics, grouped_counts
+
+
+def _missing_source_values(values: pd.Series) -> pd.Series:
+    text_values = values.astype("string")
+    return text_values.isna() | text_values.str.strip().eq("").fillna(False)
+
+
+def log_visit_occurrence_quality_diagnostics(
+    quality_records: pd.DataFrame,
+    logger: logging.Logger,
+) -> tuple[dict[str, int], pd.DataFrame]:
+    """Log aggregate diagnostics only; never emit quality-record detail."""
+    metrics, grouped_counts = summarize_visit_occurrence_quality(quality_records)
+    for metric, count in metrics.items():
+        logger.info("VISIT_OCCURRENCE DQ metric %s=%d", metric, count)
+    for record_type, record_status, quality_issues, record_count in (
+        grouped_counts.itertuples(index=False, name=None)
+    ):
+        logger.info(
+            "VISIT_OCCURRENCE DQ group record_type=%s record_status=%s "
+            "quality_issues=%s count=%d",
+            record_type,
+            record_status,
+            quality_issues if pd.notna(quality_issues) else "",
+            record_count,
+        )
+    return metrics, grouped_counts
 
 
 def write_visit_occurrence_quality_report(

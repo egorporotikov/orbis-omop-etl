@@ -1,0 +1,76 @@
+"""Read-only extraction of attendance intervals for a selected fall cohort."""
+
+from collections.abc import Sequence
+
+import pandas as pd
+from sqlalchemy import MetaData, Table, select
+from sqlalchemy.engine import Engine
+
+from extract.postgres_utils import (
+    DEFAULT_POSTGRES_BATCH_SIZE,
+    DEFAULT_POSTGRES_ROW_LIMIT,
+    fetch_dataframe,
+    read_only_connection,
+    validate_extraction_limits,
+)
+
+
+VISIT_DETAIL_EXTRACT_COLUMNS = (
+    "fallid",
+    "fallaufenthaltid",
+    "movementtype",
+    "staytypeid",
+    "beginn",
+    "ende",
+)
+
+
+def extract_visit_detail_postgres(
+    engine: Engine,
+    fall_ids: Sequence[object],
+    source_schema: str = "orbis",
+    batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
+    row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
+) -> pd.DataFrame:
+    """Fetch attendance intervals associated with selected source fall IDs."""
+    validate_extraction_limits(batch_size, row_limit)
+    selected_ids = list(dict.fromkeys(value for value in fall_ids if not pd.isna(value)))
+    if not selected_ids:
+        return pd.DataFrame(columns=VISIT_DETAIL_EXTRACT_COLUMNS)
+
+    with read_only_connection(engine) as connection:
+        fall_aufenthalt = Table(
+            "fall_aufenthalt",
+            MetaData(),
+            schema=source_schema,
+            autoload_with=connection,
+        )
+        statement = (
+            select(
+                fall_aufenthalt.c.fallid,
+                fall_aufenthalt.c.fallaufenthaltid,
+                fall_aufenthalt.c.movementtype,
+                fall_aufenthalt.c.staytypeid,
+                fall_aufenthalt.c.beginn,
+                fall_aufenthalt.c.ende,
+            )
+            .where(
+                fall_aufenthalt.c.fallid.in_(selected_ids),
+                fall_aufenthalt.c.movementtype == 157114,
+                fall_aufenthalt.c.staytypeid == 11,
+            )
+            .order_by(
+                fall_aufenthalt.c.fallid,
+                fall_aufenthalt.c.beginn,
+                fall_aufenthalt.c.ende,
+                fall_aufenthalt.c.fallaufenthaltid,
+            )
+        )
+        if row_limit is not None:
+            statement = statement.limit(row_limit)
+        return fetch_dataframe(
+            connection,
+            statement,
+            batch_size=batch_size,
+            row_limit=row_limit,
+        )
