@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy import BigInteger, Column, Integer, MetaData, String, Table, create_engine, select
+from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from load.person_csv_loader import load_person_csv
@@ -17,18 +17,62 @@ class PersonCsvLoaderTests(unittest.TestCase):
         self.directory = Path(self.temporary_directory.name)
         self.engine = create_engine("sqlite:///:memory:")
         metadata = MetaData()
+        person_columns = (
+            "person_id",
+            "gender_concept_id",
+            "year_of_birth",
+            "month_of_birth",
+            "day_of_birth",
+            "birth_datetime",
+            "race_concept_id",
+            "ethnicity_concept_id",
+            "location_id",
+            "provider_id",
+            "care_site_id",
+            "person_source_value",
+            "gender_source_value",
+            "gender_source_concept_id",
+            "race_source_value",
+            "race_source_concept_id",
+            "ethnicity_source_value",
+            "ethnicity_source_concept_id",
+        )
+        integer_columns = {
+            "person_id",
+            "gender_concept_id",
+            "year_of_birth",
+            "month_of_birth",
+            "day_of_birth",
+            "race_concept_id",
+            "ethnicity_concept_id",
+            "location_id",
+            "provider_id",
+            "care_site_id",
+            "gender_source_concept_id",
+            "race_source_concept_id",
+            "ethnicity_source_concept_id",
+        }
+        required_columns = {
+            "person_id",
+            "gender_concept_id",
+            "year_of_birth",
+            "race_concept_id",
+            "ethnicity_concept_id",
+        }
         self.person_table = Table(
             "person",
             metadata,
-            Column("person_id", BigInteger, primary_key=True),
-            Column("gender_concept_id", Integer, nullable=False),
-            Column("year_of_birth", Integer),
-            Column("month_of_birth", Integer),
-            Column("day_of_birth", Integer),
-            Column("race_concept_id", Integer, nullable=False),
-            Column("ethnicity_concept_id", Integer, nullable=False),
-            Column("person_source_value", String),
-            Column("gender_source_value", String),
+            *[
+                Column(
+                    name,
+                    Integer if name in integer_columns else (
+                        DateTime if name == "birth_datetime" else String
+                    ),
+                    primary_key=name == "person_id",
+                    nullable=name not in required_columns,
+                )
+                for name in person_columns
+            ],
         )
         metadata.create_all(self.engine)
         self.input_path = self.directory / "person.csv"
@@ -49,10 +93,19 @@ class PersonCsvLoaderTests(unittest.TestCase):
             "year_of_birth": 1980,
             "month_of_birth": 12,
             "day_of_birth": 31,
+            "birth_datetime": None,
             "race_concept_id": 0,
             "ethnicity_concept_id": 0,
+            "location_id": None,
+            "provider_id": None,
+            "care_site_id": None,
             "person_source_value": person_id,
             "gender_source_value": "M",
+            "gender_source_concept_id": None,
+            "race_source_value": None,
+            "race_source_concept_id": None,
+            "ethnicity_source_value": None,
+            "ethnicity_source_concept_id": None,
         }
 
     def test_default_dry_run_checks_target_without_inserting(self) -> None:
@@ -76,9 +129,10 @@ class PersonCsvLoaderTests(unittest.TestCase):
     def test_execute_inserts_new_rows_and_reports_existing_ids(self) -> None:
         with self.engine.begin() as connection:
             connection.execute(self.person_table.insert(), self._person_row("2"))
-        missing_birth_year = self._person_row("0003")
-        missing_birth_year["year_of_birth"] = None
-        self._write_csv([self._person_row("0002"), missing_birth_year])
+        missing_birth_components = self._person_row("0003")
+        missing_birth_components["month_of_birth"] = None
+        missing_birth_components["day_of_birth"] = None
+        self._write_csv([self._person_row("0002"), missing_birth_components])
 
         result = load_person_csv(
             self.engine,
@@ -90,15 +144,56 @@ class PersonCsvLoaderTests(unittest.TestCase):
 
         with self.engine.connect() as connection:
             rows = connection.execute(
-                select(self.person_table.c.person_id, self.person_table.c.year_of_birth)
+                select(
+                    self.person_table.c.person_id,
+                    self.person_table.c.year_of_birth,
+                    self.person_table.c.month_of_birth,
+                )
             ).all()
         report = pd.read_csv(self.report_path)
         self.assertEqual(sorted(row.person_id for row in rows), [2, 3])
-        self.assertIsNone(next(row.year_of_birth for row in rows if row.person_id == 3))
+        optional_row = next(row for row in rows if row.person_id == 3)
+        self.assertEqual(optional_row.year_of_birth, 1980)
+        self.assertIsNone(optional_row.month_of_birth)
         self.assertEqual(result.existing_rows, 1)
         self.assertEqual(result.loaded_rows, 1)
         self.assertEqual(result.valid_rows, 2)
         self.assertEqual(report["load_status"].tolist(), ["already_exists", "loaded"])
+
+    def test_repeated_execution_skips_existing_ids_without_overwriting(self) -> None:
+        original_row = self._person_row("0005")
+        self._write_csv([original_row])
+        first_result = load_person_csv(
+            self.engine,
+            self.input_path,
+            self.report_path,
+            target_schema="main",
+            execute=True,
+            batch_size=1,
+        )
+        changed_row = self._person_row("5")
+        changed_row["year_of_birth"] = 1990
+        self._write_csv([changed_row])
+
+        second_result = load_person_csv(
+            self.engine,
+            self.input_path,
+            self.report_path,
+            target_schema="main",
+            execute=True,
+            batch_size=1,
+        )
+
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(self.person_table.c.person_id, self.person_table.c.year_of_birth)
+            ).all()
+        report = pd.read_csv(self.report_path)
+        self.assertEqual(first_result.loaded_rows, 1)
+        self.assertEqual(second_result.existing_rows, 1)
+        self.assertEqual(second_result.loaded_rows, 0)
+        self.assertEqual([(row.person_id, row.year_of_birth) for row in rows], [(5, 1980)])
+        self.assertEqual(report.loc[0, "load_status"], "already_exists")
 
     def test_duplicate_input_ids_are_reported_and_not_inserted(self) -> None:
         self._write_csv([self._person_row("0004"), self._person_row("4")])
@@ -109,6 +204,7 @@ class PersonCsvLoaderTests(unittest.TestCase):
             self.report_path,
             target_schema="main",
             execute=True,
+            batch_size=1,
         )
 
         with self.engine.connect() as connection:
@@ -151,6 +247,7 @@ class PersonCsvLoaderTests(unittest.TestCase):
                     self.report_path,
                     target_schema="main",
                     execute=True,
+                    batch_size=1,
                 )
 
         with self.engine.connect() as connection:

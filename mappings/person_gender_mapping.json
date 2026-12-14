@@ -1,0 +1,96 @@
+{
+  "source_fields": {
+    "geschlecht": "ORBIS.natperson.geschlecht",
+    "sex": "ORBIS.natperson.sex"
+  },
+  "mappings": [
+    {
+      "source_system": "ORBIS.natperson.geschlecht",
+      "source_code": "M",
+      "target_concept_id": 8507,
+      "approval_status": "approved",
+      "provenance": "User-provided reviewed mapping instruction",
+      "vocabulary_version": "unspecified",
+      "reviewed_by": "user-provided",
+      "reviewed_at": "2026-12-14T10:05:16+01:00"
+    },
+    {
+      "source_system": "ORBIS.natperson.geschlecht",
+      "source_code": "W",
+      "target_concept_id": 8532,
+      "approval_status": "approved",
+      "provenance": "User-provided reviewed mapping instruction",
+      "vocabulary_version": "unspecified",
+      "reviewed_by": "user-provided",
+      "reviewed_at": "2026-12-14T10:05:16+01:00"
+    },
+    {
+      "source_system": "ORBIS.natperson.sex",
+      "source_code": "M",
+      "target_concept_id": 8507,
+      "approval_status": "approved",
+      "provenance": "User-provided reviewed mapping instruction",
+      "vocabulary_version": "unspecified",
+      "reviewed_by": "user-provided",
+      "reviewed_at": "2026-12-14T10:05:16+01:00"
+    },
+    {
+      "source_system": "ORBIS.natperson.sex",
+      "source_code": "W",
+      "target_concept_id": 8532,
+      "approval_status": "approved",
+      "provenance": "User-provided reviewed mapping instruction",
+      "vocabulary_version": "unspecified",
+      "reviewed_by": "user-provided",
+      "reviewed_at": "2026-12-14T10:05:16+01:00"
+    },
+    {
+      "source_system": "ORBIS.natperson.sex",
+      "source_code": "13061",
+      "target_concept_id": 8532,
+      "approval_status": "approved",
+      "provenance": "Verified ORBIS catalog 13060: FEMALE",
+      "vocabulary_version": "unspecified",
+      "reviewed_by": "user-provided",
+      "reviewed_at": "2026-12-14T10:14:30+01:00"
+    },
+    {
+      "source_system": "ORBIS.natperson.sex",
+      "source_code": "13062",
+      "target_concept_id": 8507,
+      "approval_status": "approved",
+      "provenance": "Verified ORBIS catalog 13060: MALE",
+      "vocabulary_version": "unspecified",
+      "reviewed_by": "user-provided",
+      "reviewed_at": "2026-12-14T10:14:30+01:00"
+    }
+  ],
+  "known_unmapped_codes": {
+    "ORBIS.natperson.geschlecht": ["U", "D", "X"],
+    "ORBIS.natperson.sex": [
+      "U",
+      "D",
+      "X",
+      "13063",
+      "157275",
+      "334501",
+      "420580"
+    ]
+  },
+  "target_concepts": [
+    {
+      "concept_id": 8507,
+      "concept_name": "MALE",
+      "domain_id": "Gender",
+      "standard_concept": "S",
+      "invalid_reason": null
+    },
+    {
+      "concept_id": 8532,
+      "concept_name": "FEMALE",
+      "domain_id": "Gender",
+      "standard_concept": "S",
+      "invalid_reason": null
+    }
+  ]
+}

@@ -8,8 +8,10 @@ The CSV-only PERSON workflow reads `persnr`, `gebdat`, `geschlecht` and, when
 present, `sex`, plus optional `storno_datum` with pandas. It writes all 18
 OMOP PERSON columns for `dev_omop.person` to a CSV; it does not connect to or
 modify PostgreSQL. `storno_datum` is used only for cancellation handling and
-is never included in the PERSON output. `persnr` is retained as both
-`person_id` and `person_source_value` so leading zeroes are preserved.
+is never included in the PERSON output. `persnr` is normalized to a signed
+32-bit integer for `person_id` and retained in its original text form as
+`person_source_value`; a batch containing leading-zero variants of the same
+identifier is rejected as a duplicate.
 
 Run it from the repository root:
 
@@ -20,10 +22,35 @@ python run_person_csv_etl.py `
   --quality-report-csv output\person_quality_report.csv
 ```
 
-Default gender mappings are `M` to 8507, `W` to 8532, and `U`, `D`, `X`,
-missing, and unmapped values to 0. `gender_source_value` retains
-`geschlecht`, falling back to `sex` only when `geschlecht` is missing. To add
-or override mappings, pass a JSON object such as
+Reviewed gender mappings are centralized in
+`mappings/person_gender_mapping.json` and resolved by exact source field and
+code through the shared local vocabulary registry. Both
+`ORBIS.natperson.geschlecht` and `ORBIS.natperson.sex` map `M` to concept 8507
+(MALE) and `W` to concept 8532 (FEMALE); `U`, `D`, and `X` are explicitly
+unmapped and produce concept ID 0. Other unrecognized values also produce 0
+and are counted in the aggregate quality summary. For integer
+`natperson.sex`, verified ORBIS catalog 13060 codes are:
+
+| Source code | Catalog label | PERSON `gender_concept_id` |
+|---:|---|---:|
+| 13061 | FEMALE | 8532 |
+| 13062 | MALE | 8507 |
+| 13063 | UNKNOWN | 0 |
+| 157275 | OTHER | 0 |
+| 334501 | UNDEFINED | 0 |
+| 420580 | DIVERSE | 0 |
+
+`gender_source_value` preserves the selected original value. `sex` is used as
+fallback when `geschlecht` is null, empty, or whitespace-only. If both fields
+contain known values that resolve to different outcomes, the row is reported
+as a gender-field conflict and is not written.
+
+The PostgreSQL PERSON runner validates the configured target IDs against
+`dev_omop.concept` through the shared read-only vocabulary lookup, requiring
+the configured name, `domain_id = Gender`, `standard_concept = S`, and a null
+`invalid_reason`. The CSV-only workflow remains database-free and uses the
+same reviewed configuration. The existing explicit CLI override remains
+available for compatibility; pass a JSON object such as
 `--gender-mapping-json config\gender_mapping.json`:
 
 ```json
@@ -45,11 +72,12 @@ Rows with a nonblank `storno_datum` are detected as cancelled. They are kept
 by default and listed in the quality report. Pass `--exclude-cancelled` to
 exclude them, or `--no-report-cancelled` to omit otherwise-valid cancelled
 rows from the report. The report starts with summary rows (`dq_report_section`
-`summary`) containing source, cancelled, excluded, invalid, and written-row
-counts; detailed records use `dq_report_section` `record`. No values are
+`summary`) containing source, cancellation, invalid, written-row, and gender
+mapping outcome counts; detailed records use `dq_report_section` `record`.
+Gender summary metrics contain counts only, not source codes. No values are
 invented for PERSON attributes absent from the source: the output retains the
 18-column OMOP shape, using nulls for unavailable values and concept ID 0 for
-unknown source concepts. Existing gender mappings are unchanged.
+unknown or unmapped source concepts.
 
 Run the unit tests with:
 
@@ -140,6 +168,7 @@ Run either pipeline from the repository root:
 
 ```powershell
 python run_person_postgres_etl.py --batch-size 500 --row-limit 50
+python run_person_postgres_etl.py --end-to-end-dry-run --batch-size 500 --row-limit 50
 python run_visit_occurrence_postgres_etl.py --batch-size 500 --row-limit 50
 ```
 
@@ -161,11 +190,52 @@ does not lose statuses at the limit boundary. The database column
 its expected input name `fallstatusid`; the CSV workflow continues to read
 its existing `fallstatusid` export column.
 
+PERSON PostgreSQL extraction accepts `--selection-mode all` (the unchanged
+default) or `--selection-mode missing-in-omop`. The latter selects rows joined
+through `patient.persnr = natperson.persnr` only when the PERSON ID is absent
+from the configured target `person` table, `storno_datum IS NULL`, and the
+birth date passes the existing 1900-through-today validity range. These
+filters, `ORDER BY persnr`, and `LIMIT` are applied in SQL before extraction.
+Use `--end-to-end-dry-run` to pass those candidates through the existing
+transformer, validator, and read-only DataFrame-loader checks; for example:
+
+```powershell
+python run_person_postgres_etl.py `
+  --selection-mode missing-in-omop `
+  --end-to-end-dry-run `
+  --row-limit 1
+```
+
+The mode only selects and validates candidates; it does not implement or
+perform inserts. Existing numeric ID matches remain conflicts rather than
+proof that records identify the same person.
+
 The Python functions `run_person_postgres_etl` and
 `run_visit_occurrence_postgres_etl` return transformed rows and quality
 records as DataFrames for in-memory use. The CLI intentionally does not save
 those DataFrames. Existing CSV commands and their output behavior are
 unchanged.
+
+Use `--end-to-end-dry-run` to pass the valid PERSON DataFrame to the existing
+DataFrame loader after extraction, transformation, and validation. This mode
+rejects row limits above 50, performs the loader's 18-column contract and
+existing-ID checks, and explicitly uses `execute=False`. It does not write
+rows or a load report, and keeps its temporary identifier index in memory.
+Existing numeric target IDs are reported as ID conflicts and skipped; matching
+numbers are not evidence that the source and target rows represent the same
+patient. The output contains aggregate counts only.
+
+The PERSON PostgreSQL runner logs aggregate DQ metrics only, including source,
+valid, rejected, and total quality-record counts; valid records with warnings;
+and counts for invalid or duplicate identifiers, missing or invalid birth
+dates, unknown gender, cancellations, gender conflicts, and other issues.
+`missing gebdat` and its dependent `year_of_birth must not be null` check are
+grouped as one `missing_birth_date_records` root cause without changing either
+validation check. Cancellation markers are counted separately from warning
+records, so cancelled rows that are also rejected are not counted as valid
+warning records. Each record is counted once in record totals, even when it
+has multiple quality issues. No patient identifiers or row-level values are
+logged or exported.
 
 The VISIT_OCCURRENCE PostgreSQL runner also logs aggregate DQ metrics and
 counts grouped by `record_type`, `record_status`, and `quality_issues`. Metrics
@@ -321,6 +391,13 @@ for processed codes, mapped/unmapped/ambiguous/invalid outcomes, wrong-domain
 candidates, and unapproved local mappings. It returns no source codes or
 patient-level data.
 
+PERSON gender mappings use that same exact local registry, with field-specific
+source identities for `geschlecht` and `sex`. Approved target concepts are
+checked by `ConceptLookup`; an invalid or missing target prevents the
+PostgreSQL PERSON run from continuing. The configured `sex` field currently
+has no approved numeric mappings because its catalog association has not been
+verified. No text-similarity matching or arbitrary concept selection is used.
+
 Synthetic vocabulary tests run with the existing test command:
 
 ```powershell
@@ -340,7 +417,8 @@ does not insert rows:
 ```powershell
 python run_person_load.py `
   --input-csv data\output\person.csv `
-  --report-csv data\output\person_load_validation_report.csv
+  --report-csv data\output\person_load_validation_report.csv `
+  --batch-size 1000
 ```
 
 Only add `--execute` when ready to insert:
@@ -349,12 +427,24 @@ Only add `--execute` when ready to insert:
 python run_person_load.py --execute
 ```
 
-The loader validates required PERSON columns and integer, unique `person_id`
-values; it reports invalid input rows and IDs already present in the target,
-and does not insert those rows. New rows are inserted in one transaction using
-SQLAlchemy parameter binding. A failed insert rolls the entire transaction
-back. The loader never creates, drops, or truncates tables. Unit tests use only
-synthetic records and an isolated in-memory SQLite fixture.
+The loader validates the exact 18-column PERSON contract, required non-null
+fields, and signed 32-bit integer values. It normalizes `person_id` before
+duplicate checks, reports invalid input rows and IDs already present in the
+target, and does not insert those rows. `--batch-size` controls bounded CSV
+reading, validation, existing-ID checks, and inserts. PERSON IDs are indexed
+on disk during the run so duplicate detection does not retain the full input
+in memory. Re-running an executed file skips existing IDs and never updates
+their records. The DataFrame API has the same dry-run default and idempotent
+behavior; pass `execute=True` explicitly to write. A DataFrame caller still
+owns the memory needed to construct its input frame; use the CSV loader for
+chunked reading of large exports.
+
+All inserts in an execution run use one transaction with SQLAlchemy parameter
+binding. A failed batch rolls the entire transaction back. The result exposes
+aggregate input, valid, existing, loaded, and invalid counts, while the
+optional CSV report retains per-record validation statuses. The loader never
+creates, drops, or truncates tables. Unit tests use only synthetic records and
+an isolated in-memory SQLite fixture.
 
 Run all unit tests with:
 

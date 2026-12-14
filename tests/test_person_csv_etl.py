@@ -38,7 +38,7 @@ class PersonCsvEtlTests(unittest.TestCase):
                 quality_report["dq_report_section"] == "summary"
             ].set_index("dq_statistic")["dq_statistic_value"]
             self.assertEqual(counts, (2, 0))
-            self.assertEqual(person["person_id"].tolist(), ["0100", "0101"])
+            self.assertEqual(person["person_id"].tolist(), ["100", "101"])
             self.assertEqual(statistics["source_records"], 2)
             self.assertEqual(statistics["cancelled_records"], 0)
             self.assertEqual(statistics["invalid_records"], 0)
@@ -73,11 +73,14 @@ class PersonCsvEtlTests(unittest.TestCase):
                 quality_report["dq_report_section"] == "summary"
             ].set_index("dq_statistic")["dq_statistic_value"]
             self.assertEqual(counts, (1, 1))
-            self.assertEqual(person["person_id"].tolist(), ["0007"])
+            self.assertEqual(person["person_id"].tolist(), ["7"])
             self.assertEqual(person["gender_concept_id"].tolist(), [8532])
             self.assertEqual(person.loc[0, "day_of_birth"], 31)
             self.assertEqual(detail_rows["persnr"].tolist(), ["0008"])
-            self.assertEqual(detail_rows.iloc[0]["quality_issues"], "invalid birth date")
+            self.assertEqual(
+                detail_rows.iloc[0]["quality_issues"],
+                "year_of_birth must not be null; invalid birth date",
+            )
             self.assertEqual(statistics["cancelled_records"], 0)
             self.assertEqual(statistics["person_records_written"], 1)
 
@@ -110,7 +113,7 @@ class PersonCsvEtlTests(unittest.TestCase):
                 quality_report["dq_report_section"] == "summary"
             ].set_index("dq_statistic")["dq_statistic_value"]
             self.assertEqual(counts, (3, 1))
-            self.assertEqual(person["person_id"].tolist(), ["0010", "0011", "0012"])
+            self.assertEqual(person["person_id"].tolist(), ["10", "11", "12"])
             self.assertEqual(len(person.columns), 18)
             self.assertNotIn("storno_datum", person.columns)
             self.assertEqual(detail_rows["persnr"].tolist(), ["0011"])
@@ -149,7 +152,7 @@ class PersonCsvEtlTests(unittest.TestCase):
                 quality_report["dq_report_section"] == "summary"
             ].set_index("dq_statistic")["dq_statistic_value"]
             self.assertEqual(counts, (1, 0))
-            self.assertEqual(person["person_id"].tolist(), ["0020"])
+            self.assertEqual(person["person_id"].tolist(), ["20"])
             self.assertEqual(statistics["cancelled_records"], 1)
             self.assertEqual(statistics["cancellation_reporting_enabled"], 0)
             self.assertEqual(statistics["cancelled_records_excluded"], 1)
@@ -233,8 +236,8 @@ class PersonCsvEtlTests(unittest.TestCase):
                     self.assertEqual(counts, (expected_person_count, expected_detail_count))
                     self.assertEqual(
                         person["person_id"].tolist(),
-                        ["0200", "0201", "0202"]
-                        + ([] if exclude_cancelled else ["0203"]),
+                        ["200", "201", "202"]
+                        + ([] if exclude_cancelled else ["203"]),
                     )
                     self.assertEqual(details["persnr"].tolist(), expected_ids)
                     self.assertEqual(details["record_status"].tolist(), expected_statuses)
@@ -258,9 +261,10 @@ class PersonCsvEtlTests(unittest.TestCase):
                     self.assertEqual(
                         details.loc[details["persnr"] == "0204", "quality_issues"].iloc[0],
                         (
-                            "invalid birth date; cancelled source record"
+                            "year_of_birth must not be null; invalid birth date; "
+                            "cancelled source record"
                             if report_cancelled
-                            else "invalid birth date"
+                            else "year_of_birth must not be null; invalid birth date"
                         ),
                     )
 

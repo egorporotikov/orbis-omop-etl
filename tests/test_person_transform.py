@@ -44,7 +44,7 @@ class PersonTransformTests(unittest.TestCase):
 
         self.assertEqual(person.columns.tolist(), expected_columns)
         self.assertNotIn("storno_datum", person.columns)
-        self.assertEqual(person.loc[0, "person_id"], "001")
+        self.assertEqual(person.loc[0, "person_id"], 1)
         self.assertEqual(person.loc[0, "person_source_value"], "001")
         self.assertEqual(person.loc[0, "gender_source_value"], "M")
         self.assertEqual(person.loc[0, "gender_concept_id"], 8507)
@@ -87,7 +87,7 @@ class PersonTransformTests(unittest.TestCase):
             [8507, 8532, 0, 0, 0, 0, 0, 0],
         )
 
-    def test_leading_zero_person_ids_remain_distinct_in_transform_and_validation(self) -> None:
+    def test_leading_zero_person_ids_normalize_and_are_reported_as_duplicates(self) -> None:
         source = pd.DataFrame(
             {
                 "persnr": ["001", "1"],
@@ -103,9 +103,13 @@ class PersonTransformTests(unittest.TestCase):
             as_of_date=date(2020, 12, 31),
         )
 
-        self.assertEqual(transformed["person_id"].tolist(), ["001", "1"])
-        self.assertEqual(valid["person_id"].tolist(), ["001", "1"])
-        self.assertTrue(report.empty)
+        self.assertEqual(transformed["person_id"].tolist(), [1, 1])
+        self.assertEqual(transformed["person_source_value"].tolist(), ["001", "1"])
+        self.assertTrue(valid.empty)
+        self.assertEqual(
+            report["quality_issues"].tolist(),
+            ["duplicate person identifier", "duplicate person identifier"],
+        )
 
     def test_missing_and_blank_person_ids_are_rejected_after_trimming(self) -> None:
         source = pd.DataFrame(
@@ -124,14 +128,22 @@ class PersonTransformTests(unittest.TestCase):
         )
 
         self.assertTrue(pd.isna(transformed["person_id"].iloc[0]))
-        self.assertEqual(transformed["person_id"].iloc[1:].tolist(), ["", "", "alpha"])
-        self.assertEqual(valid["person_id"].tolist(), ["alpha"])
-        self.assertEqual(report["quality_issues"].tolist(), ["missing person identifier"] * 3)
+        self.assertTrue(transformed["person_id"].isna().all())
+        self.assertTrue(valid.empty)
+        self.assertEqual(
+            report["quality_issues"].tolist(),
+            [
+                "missing person identifier",
+                "missing person identifier",
+                "missing person identifier",
+                "invalid person identifier",
+            ],
+        )
 
-    def test_duplicate_person_ids_are_detected_after_whitespace_normalization(self) -> None:
+    def test_duplicate_person_ids_are_detected_after_numeric_normalization(self) -> None:
         source = pd.DataFrame(
             {
-                "persnr": [" DUP ", "DUP"],
+                "persnr": [" 001 ", "1"],
                 "gebdat": ["1980-12-31", "1981-01-01"],
                 "geschlecht": ["M", "W"],
             }
@@ -149,11 +161,13 @@ class PersonTransformTests(unittest.TestCase):
             ["duplicate person identifier", "duplicate person identifier"],
         )
 
-    def test_alphanumeric_and_out_of_int64_range_person_ids_are_accepted(self) -> None:
+    def test_person_ids_enforce_signed_32_bit_range_and_allow_negative_values(self) -> None:
         identifiers = [
             "patient-A7",
-            "9223372036854775808",
-            "-9223372036854775809",
+            "2147483648",
+            "-2147483649",
+            "-2147483648",
+            "2147483647",
         ]
         source = pd.DataFrame(
             {
@@ -170,9 +184,17 @@ class PersonTransformTests(unittest.TestCase):
             as_of_date=date(2020, 12, 31),
         )
 
-        self.assertEqual(transformed["person_id"].tolist(), identifiers)
-        self.assertEqual(valid["person_id"].tolist(), identifiers)
-        self.assertTrue(report.empty)
+        self.assertTrue(transformed["person_id"].iloc[:3].isna().all())
+        self.assertEqual(transformed["person_id"].iloc[3:].tolist(), [-2147483648, 2147483647])
+        self.assertEqual(valid["person_id"].tolist(), [-2147483648, 2147483647])
+        self.assertEqual(
+            report["quality_issues"].tolist(),
+            [
+                "invalid person identifier",
+                "person identifier outside signed 32-bit integer range",
+                "person identifier outside signed 32-bit integer range",
+            ],
+        )
 
     def test_gender_mapping_normalizes_codes_but_preserves_source_values(self) -> None:
         source_codes = [" m ", " w ", "u", "unknown", "  "]
@@ -202,7 +224,7 @@ class PersonTransformTests(unittest.TestCase):
 
         self.assertEqual(person["gender_concept_id"].tolist(), [1234, 5678])
 
-    def test_sex_fallback_applies_to_missing_but_not_blank_gender_values(self) -> None:
+    def test_sex_fallback_applies_to_missing_and_blank_gender_values(self) -> None:
         source = pd.DataFrame(
             {
                 "persnr": ["1", "2", "3"],
@@ -214,11 +236,10 @@ class PersonTransformTests(unittest.TestCase):
 
         person = transform_person(source)
 
-        # Current behavior: fallback fills nulls only; blank values map to unknown.
-        self.assertEqual(person["gender_concept_id"].tolist(), [8532, 0, 0])
+        self.assertEqual(person["gender_concept_id"].tolist(), [8532, 8507, 8532])
         self.assertEqual(person["gender_source_value"].iloc[0], "W")
-        self.assertEqual(person["gender_source_value"].iloc[1], "")
-        self.assertEqual(person["gender_source_value"].iloc[2], "  ")
+        self.assertEqual(person["gender_source_value"].iloc[1], "M")
+        self.assertEqual(person["gender_source_value"].iloc[2], "W")
 
     def test_iso_german_and_ambiguous_dates_follow_dayfirst_parsing(self) -> None:
         source = pd.DataFrame(
@@ -246,7 +267,7 @@ class PersonTransformTests(unittest.TestCase):
             ),
             [(2020, 2, 29), (2020, 2, 29), (2020, 2, 1)],
         )
-        self.assertEqual(valid["person_id"].tolist(), ["1", "2", "3"])
+        self.assertEqual(valid["person_id"].tolist(), [1, 2, 3])
         self.assertTrue(report.empty)
 
     def test_invalid_leap_days_and_missing_or_blank_birth_dates_are_reported(self) -> None:
@@ -268,11 +289,11 @@ class PersonTransformTests(unittest.TestCase):
         self.assertEqual(
             report["quality_issues"].tolist(),
             [
-                "missing birth date",
-                "missing birth date",
-                "missing birth date",
-                "invalid birth date",
-                "invalid birth date",
+                "year_of_birth must not be null; missing birth date",
+                "year_of_birth must not be null; missing birth date",
+                "year_of_birth must not be null; missing birth date",
+                "year_of_birth must not be null; invalid birth date",
+                "year_of_birth must not be null; invalid birth date",
             ],
         )
 
@@ -296,7 +317,7 @@ class PersonTransformTests(unittest.TestCase):
             as_of_date=date(2020, 12, 31),
         )
 
-        self.assertEqual(valid["person_id"].tolist(), ["2", "3"])
+        self.assertEqual(valid["person_id"].tolist(), [2, 3])
         self.assertEqual(
             report["quality_issues"].tolist(),
             [
@@ -321,7 +342,7 @@ class PersonTransformTests(unittest.TestCase):
             as_of_date=date(2020, 12, 31),
         )
 
-        self.assertEqual(valid["person_id"].tolist(), ["1", "2", "3", "4"])
+        self.assertEqual(valid["person_id"].tolist(), [1, 2, 3, 4])
         self.assertEqual(report["persnr"].tolist(), ["4"])
         self.assertEqual(report["is_cancelled"].tolist(), [True])
         self.assertEqual(report["record_status"].tolist(), ["cancelled_retained"])
@@ -353,7 +374,7 @@ class PersonTransformTests(unittest.TestCase):
             ),
             (1980, 12, 31),
         )
-        self.assertEqual(person["person_id"].iloc[0], "001")
+        self.assertEqual(person["person_id"].iloc[0], 1)
         self.assertEqual(person["race_concept_id"].tolist(), [0] * 6)
         self.assertEqual(person["ethnicity_concept_id"].tolist(), [0] * 6)
         self.assertEqual(person.columns.tolist(), list(OMOP_PERSON_COLUMNS))
@@ -395,8 +416,8 @@ class PersonTransformTests(unittest.TestCase):
         self.assertEqual(valid["person_id"].tolist(), [])
         self.assertEqual(report["persnr"].tolist(), ["1", "2", "3", "4", "5", "1"])
         self.assertIn("duplicate person identifier", report["quality_issues"].iloc[0])
-        self.assertEqual(report["quality_issues"].iloc[1], "missing birth date")
-        self.assertEqual(report["quality_issues"].iloc[2], "invalid birth date")
+        self.assertIn("missing birth date", report["quality_issues"].iloc[1])
+        self.assertIn("invalid birth date", report["quality_issues"].iloc[2])
         self.assertIn("before 1900-01-01", report["quality_issues"].iloc[3])
         self.assertIn("after 2020-12-31", report["quality_issues"].iloc[4])
 

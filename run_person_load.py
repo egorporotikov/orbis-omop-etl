@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from config.database import create_database_engine
 from config.settings import PROJECT_ROOT, load_settings
 from load.person_csv_loader import load_person_csv
+from load.person_loader_common import DEFAULT_PERSON_LOAD_BATCH_SIZE
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -66,6 +67,12 @@ def main() -> int:
         action="store_true",
         help="Insert eligible rows. Without this flag the run is read-only.",
     )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=DEFAULT_PERSON_LOAD_BATCH_SIZE,
+        help=f"Rows processed per batch (default: {DEFAULT_PERSON_LOAD_BATCH_SIZE}).",
+    )
     args = parser.parse_args()
 
     logger = logging.getLogger("orbis_omop.person_loader")
@@ -81,6 +88,7 @@ def main() -> int:
             args.report_csv,
             target_schema=settings.target_schema,
             execute=args.execute,
+            batch_size=args.batch_size,
         )
         logger.info(
             "PERSON load run completed",
@@ -96,11 +104,17 @@ def main() -> int:
             },
         )
         return 0
-    except (OSError, ValueError, SQLAlchemyError, pd.errors.ParserError):
+    except (OSError, ValueError, SQLAlchemyError, pd.errors.ParserError) as exc:
         if not logging.getLogger().handlers:
             _configure_logging("INFO")
             logger = logging.getLogger("orbis_omop.person_loader")
-        logger.exception("PERSON load run failed", extra={"event": "person_load_failed"})
+        logger.error(
+            "PERSON load run failed",
+            extra={
+                "event": "person_load_failed",
+                "error_type": type(exc).__name__,
+            },
+        )
         return 1
     finally:
         if engine is not None:

@@ -10,6 +10,7 @@ from typing import Mapping
 import pandas as pd
 
 from extract.person_csv_extract import extract_patient_csv
+from shared.person_gender_mapping import summarize_person_gender_mapping
 from transform.person_transform import transform_person
 from validation.person_validation import get_cancelled_mask, validate_person_records
 
@@ -60,6 +61,7 @@ def run_person_csv_etl(
         ("invalid_records", invalid_count),
         ("person_records_written", len(valid_person)),
     ]
+    statistics.extend(summarize_person_gender_mapping(source).items())
     summary = pd.DataFrame(
         [
             {

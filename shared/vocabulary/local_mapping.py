@@ -32,7 +32,17 @@ class LocalMappingRegistry:
             payload = json.load(file)
         if not isinstance(payload, dict) or not isinstance(payload.get("mappings"), list):
             raise ValueError("Local mapping JSON must contain a 'mappings' array")
-        return cls(cls._parse_record(record, index) for index, record in enumerate(payload["mappings"]))
+        return cls.from_records(payload["mappings"])
+
+    @classmethod
+    def from_records(cls, records: Iterable[Mapping[str, Any]]) -> "LocalMappingRegistry":
+        """Build a registry from mapping records already loaded by a caller."""
+        return cls(cls._parse_record(record, index) for index, record in enumerate(records))
+
+    @property
+    def mappings(self) -> tuple[LocalMapping, ...]:
+        """Return the configured mappings for validation and aggregate reporting."""
+        return self._mappings
 
     @staticmethod
     def _parse_record(value: Any, index: int) -> LocalMapping:

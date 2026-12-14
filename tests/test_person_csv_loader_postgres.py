@@ -8,8 +8,8 @@ import uuid
 import pandas as pd
 import pytest
 from sqlalchemy import (
-    BigInteger,
     Column,
+    DateTime,
     Integer,
     MetaData,
     String,
@@ -29,6 +29,48 @@ OPT_IN_VARIABLE = "PERSON_LOADER_POSTGRES_INTEGRATION"
 DATABASE_URL_VARIABLE = "PERSON_LOADER_TEST_DATABASE_URL"
 
 pytestmark = pytest.mark.postgres_integration
+PERSON_COLUMNS = (
+    "person_id",
+    "gender_concept_id",
+    "year_of_birth",
+    "month_of_birth",
+    "day_of_birth",
+    "birth_datetime",
+    "race_concept_id",
+    "ethnicity_concept_id",
+    "location_id",
+    "provider_id",
+    "care_site_id",
+    "person_source_value",
+    "gender_source_value",
+    "gender_source_concept_id",
+    "race_source_value",
+    "race_source_concept_id",
+    "ethnicity_source_value",
+    "ethnicity_source_concept_id",
+)
+INTEGER_COLUMNS = {
+    "person_id",
+    "gender_concept_id",
+    "year_of_birth",
+    "month_of_birth",
+    "day_of_birth",
+    "race_concept_id",
+    "ethnicity_concept_id",
+    "location_id",
+    "provider_id",
+    "care_site_id",
+    "gender_source_concept_id",
+    "race_source_concept_id",
+    "ethnicity_source_concept_id",
+}
+REQUIRED_COLUMNS = {
+    "person_id",
+    "gender_concept_id",
+    "year_of_birth",
+    "race_concept_id",
+    "ethnicity_concept_id",
+}
 
 
 @pytest.fixture(scope="session")
@@ -67,15 +109,17 @@ def person_schema(postgres_engine: Engine) -> Iterator[tuple[str, Table]]:
     person_table = Table(
         "person",
         metadata,
-        Column("person_id", BigInteger, primary_key=True),
-        Column("gender_concept_id", Integer, nullable=False),
-        Column("year_of_birth", Integer),
-        Column("month_of_birth", Integer),
-        Column("day_of_birth", Integer),
-        Column("race_concept_id", Integer, nullable=False),
-        Column("ethnicity_concept_id", Integer, nullable=False),
-        Column("person_source_value", String),
-        Column("gender_source_value", String),
+        *[
+            Column(
+                name,
+                Integer if name in INTEGER_COLUMNS else (
+                    DateTime if name == "birth_datetime" else String
+                ),
+                primary_key=name == "person_id",
+                nullable=name not in REQUIRED_COLUMNS,
+            )
+            for name in PERSON_COLUMNS
+        ],
         schema=schema_name,
     )
     try:
@@ -93,10 +137,19 @@ def _person_row(person_id: str) -> dict[str, object]:
         "year_of_birth": 1980,
         "month_of_birth": 12,
         "day_of_birth": 31,
+        "birth_datetime": None,
         "race_concept_id": 0,
         "ethnicity_concept_id": 0,
-        "person_source_value": person_id,
+        "location_id": None,
+        "provider_id": None,
+        "care_site_id": None,
+        "person_source_value": f"synthetic-{person_id}",
         "gender_source_value": "M",
+        "gender_source_concept_id": None,
+        "race_source_value": None,
+        "race_source_concept_id": None,
+        "ethnicity_source_value": None,
+        "ethnicity_source_concept_id": None,
     }
 
 
@@ -278,7 +331,7 @@ def test_target_table_must_have_required_person_columns(
     incomplete_table = Table(
         "person",
         MetaData(),
-        Column("person_id", BigInteger, primary_key=True),
+        Column("person_id", Integer, primary_key=True),
         Column("gender_concept_id", Integer, nullable=False),
         Column("year_of_birth", Integer),
         Column("race_concept_id", Integer, nullable=False),

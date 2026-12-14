@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import (
-    BigInteger,
     Column,
     DateTime,
     Integer,
@@ -52,17 +51,19 @@ INTEGER_COLUMNS = (
     "day_of_birth",
     "race_concept_id",
     "ethnicity_concept_id",
+    "location_id",
+    "provider_id",
+    "care_site_id",
     "gender_source_concept_id",
     "race_source_concept_id",
     "ethnicity_source_concept_id",
 )
-NON_NULL_CONCEPT_COLUMNS = {
+REQUIRED_COLUMNS = {
+    "person_id",
     "gender_concept_id",
+    "year_of_birth",
     "race_concept_id",
     "ethnicity_concept_id",
-    "gender_source_concept_id",
-    "race_source_concept_id",
-    "ethnicity_source_concept_id",
 }
 
 
@@ -70,10 +71,10 @@ def _create_person_table(engine) -> Table:
     columns = []
     for name in PERSON_COLUMNS:
         if name == "person_id":
-            columns.append(Column(name, BigInteger, primary_key=True, nullable=False))
+            columns.append(Column(name, Integer, primary_key=True, nullable=False))
         elif name in INTEGER_COLUMNS:
             columns.append(
-                Column(name, Integer, nullable=name not in NON_NULL_CONCEPT_COLUMNS)
+                Column(name, Integer, nullable=name not in REQUIRED_COLUMNS)
             )
         elif name == "birth_datetime":
             columns.append(Column(name, DateTime, nullable=True))
@@ -198,10 +199,10 @@ class PersonPipelineIntegrationTests(unittest.TestCase):
             detail["quality_issues"].tolist(),
             [
                 "cancelled source record",
-                "invalid birth date",
+                "year_of_birth must not be null; invalid birth date",
                 "missing person identifier",
-                "invalid birth date; cancelled source record",
-                "missing birth date",
+                "year_of_birth must not be null; invalid birth date; cancelled source record",
+                "year_of_birth must not be null; missing birth date",
             ],
         )
         self.assertEqual(
@@ -215,6 +216,15 @@ class PersonPipelineIntegrationTests(unittest.TestCase):
                 "cancelled_records_in_detail_report": 2,
                 "invalid_records": 4,
                 "person_records_written": 3,
+                "gender_source_fields_processed": 2,
+                "gender_source_values_processed": 14,
+                "gender_mapped_values": 4,
+                "gender_explicitly_unmapped_values": 3,
+                "gender_unknown_values": 7,
+                "gender_ambiguous_values": 0,
+                "gender_unapproved_values": 0,
+                "gender_missing_values": 0,
+                "gender_conflicts": 0,
             },
         )
 
@@ -276,7 +286,8 @@ class PersonPipelineIntegrationTests(unittest.TestCase):
             self.assertIsNone(row["race_source_value"])
             self.assertIsNone(row["ethnicity_source_value"])
             for column in INTEGER_COLUMNS:
-                self.assertIs(type(row[column]), int, column)
+                if row[column] is not None:
+                    self.assertIs(type(row[column]), int, column)
 
         schema_columns = inspect(self.engine).get_columns("person", schema="main")
         self.assertEqual(
@@ -284,7 +295,7 @@ class PersonPipelineIntegrationTests(unittest.TestCase):
             list(PERSON_COLUMNS),
         )
         expected_types = {
-            "person_id": "BIGINT",
+            "person_id": "INTEGER",
             "birth_datetime": "DATETIME",
             "location_id": "VARCHAR",
             "provider_id": "VARCHAR",
@@ -346,8 +357,8 @@ class PersonPipelineIntegrationTests(unittest.TestCase):
             normalized_person_path,
             dtype={"person_id": "string"},
         )
-        self.assertEqual(normalized_counts, (2, 0))
-        self.assertEqual(normalized_person_csv["person_id"].tolist(), ["001", "1"])
+        self.assertEqual(normalized_counts, (0, 2))
+        self.assertTrue(normalized_person_csv.empty)
 
         load_report_path = self.directory / "duplicate_load_report.csv"
         load_result = load_person_csv(
@@ -361,10 +372,9 @@ class PersonPipelineIntegrationTests(unittest.TestCase):
             load_report_path,
             dtype={"person_id": "string"},
         )
-        self.assertEqual(load_result.invalid_rows, 2)
+        self.assertEqual(load_result.invalid_rows, 0)
         self.assertEqual(load_result.loaded_rows, 0)
-        self.assertEqual(load_report["load_status"].tolist(), ["invalid", "invalid"])
-        self.assertTrue(load_report["validation_issues"].str.contains("duplicate").all())
+        self.assertTrue(load_report.empty)
         self.assertEqual(self._database_rows(), [])
 
     def test_failed_sqlite_transaction_rolls_back_all_etl_valid_rows(self) -> None:
