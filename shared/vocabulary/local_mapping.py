@@ -79,6 +79,13 @@ class LocalMappingRegistry:
 
         reviewed_by = _optional_string(value.get("reviewed_by"))
         reviewed_at = _optional_string(value.get("reviewed_at"))
+        source_catalog_id = value.get("source_catalog_id")
+        if source_catalog_id is not None and (
+            not isinstance(source_catalog_id, int)
+            or isinstance(source_catalog_id, bool)
+            or source_catalog_id < 1
+        ):
+            raise ValueError(f"Local mapping entry {index} has invalid source_catalog_id")
         if approval_status == "approved":
             if not reviewed_by or not reviewed_at:
                 raise ValueError(
@@ -102,6 +109,7 @@ class LocalMappingRegistry:
             vocabulary_version=vocabulary_version,
             reviewed_by=reviewed_by,
             reviewed_at=reviewed_at,
+            source_catalog_id=source_catalog_id,
         )
 
     def resolve(self, source_system: str, source_code: str) -> LocalMappingResolution:

@@ -1,0 +1,305 @@
+"""Validated, transactional loading for OMOP VISIT_OCCURRENCE DataFrames."""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+
+import pandas as pd
+from sqlalchemy import MetaData, Table, select
+from sqlalchemy.engine import Connection, Engine
+
+from extract.postgres_utils import read_only_connection
+from shared.vocabulary.concept_lookup import ConceptLookup
+from shared.vocabulary.vocabulary_repository import VocabularyRepository
+from transform.visit_occurrence_transform import (
+    OMOP_INTEGER_MAX,
+    OMOP_INTEGER_MIN,
+    OMOP_VISIT_OCCURRENCE_COLUMNS,
+)
+
+
+VISIT_INTEGER_COLUMNS = (
+    "visit_occurrence_id",
+    "person_id",
+    "visit_concept_id",
+    "visit_type_concept_id",
+    "provider_id",
+    "care_site_id",
+    "visit_source_concept_id",
+    "admitted_from_concept_id",
+    "discharged_to_concept_id",
+    "preceding_visit_occurrence_id",
+)
+VISIT_REQUIRED_COLUMNS = {
+    "visit_occurrence_id",
+    "person_id",
+    "visit_concept_id",
+    "visit_start_date",
+    "visit_type_concept_id",
+}
+VISIT_STRING_COLUMNS = {
+    "visit_source_value",
+    "admitted_from_source_value",
+    "discharged_to_source_value",
+}
+EXISTING_ID_QUERY_CHUNK_SIZE = 1000
+
+
+@dataclass(frozen=True)
+class VisitLoadResult:
+    """Aggregate outcome of a VISIT_OCCURRENCE dry-run or load."""
+
+    input_rows: int
+    valid_rows: int
+    existing_id_conflicts: int
+    loaded_rows: int
+    dry_run: bool
+
+
+def load_visit_occurrence(
+    engine: Engine,
+    visits: pd.DataFrame,
+    *,
+    target_schema: str = "dev_omop",
+    execute: bool = False,
+) -> VisitLoadResult:
+    """Validate visits, check references, and insert new IDs in one transaction."""
+    normalized = _normalize_visit_dataframe(visits)
+    _validate_vocabulary_concepts(engine, normalized, target_schema)
+
+    if execute:
+        with engine.begin() as connection:
+            table, person_table = _reflect_target_tables(connection, target_schema)
+            return _process_visits(connection, table, person_table, normalized, execute=True)
+
+    with read_only_connection(engine) as connection:
+        table, person_table = _reflect_target_tables(connection, target_schema)
+        return _process_visits(connection, table, person_table, normalized, execute=False)
+
+
+def _normalize_visit_dataframe(visits: pd.DataFrame) -> pd.DataFrame:
+    columns = list(visits.columns)
+    if any(not isinstance(column, str) for column in columns):
+        raise ValueError("VISIT_OCCURRENCE column names must be strings")
+    if len(columns) != len(set(columns)):
+        raise ValueError("VISIT_OCCURRENCE must not contain duplicate column names")
+    missing = sorted(set(OMOP_VISIT_OCCURRENCE_COLUMNS) - set(columns))
+    extra = sorted(set(columns) - set(OMOP_VISIT_OCCURRENCE_COLUMNS))
+    if missing:
+        raise ValueError("VISIT_OCCURRENCE input is missing required columns")
+    if extra:
+        raise ValueError("VISIT_OCCURRENCE input contains unexpected columns")
+
+    normalized = visits.loc[:, OMOP_VISIT_OCCURRENCE_COLUMNS].copy()
+    normalized_records: list[dict[str, object]] = []
+    normalized_ids: list[int] = []
+    for record in normalized.to_dict(orient="records"):
+        cleaned: dict[str, object] = {}
+        for column in OMOP_VISIT_OCCURRENCE_COLUMNS:
+            value = record[column]
+            if column in VISIT_INTEGER_COLUMNS:
+                value = _normalize_integer(value, column)
+                if column in VISIT_REQUIRED_COLUMNS and value is None:
+                    raise ValueError("VISIT_OCCURRENCE required integer field is null")
+                if column == "visit_occurrence_id":
+                    normalized_ids.append(value)
+            elif column in {"visit_start_date", "visit_end_date"}:
+                value = _normalize_temporal(value, column, date_only=True)
+                if column == "visit_start_date" and value is None:
+                    raise ValueError("VISIT_OCCURRENCE visit_start_date is required")
+            elif column in {"visit_start_datetime", "visit_end_datetime"}:
+                value = _normalize_temporal(value, column, date_only=False)
+            elif column in VISIT_STRING_COLUMNS:
+                if _is_missing(value):
+                    value = None
+                elif not isinstance(value, str):
+                    raise ValueError(f"VISIT_OCCURRENCE {column} must be text")
+            elif _is_missing(value):
+                value = None
+            cleaned[column] = value
+        normalized_records.append(cleaned)
+
+    if len(normalized_ids) != len(set(normalized_ids)):
+        raise ValueError("VISIT_OCCURRENCE visit_occurrence_id values must be unique")
+
+    normalized = pd.DataFrame(
+        normalized_records,
+        columns=OMOP_VISIT_OCCURRENCE_COLUMNS,
+    )
+    for row in normalized.to_dict(orient="records"):
+        start_date = row["visit_start_date"]
+        end_date = row["visit_end_date"]
+        if start_date is not None and end_date is not None and end_date < start_date:
+            raise ValueError("VISIT_OCCURRENCE visit_end_date precedes visit_start_date")
+        start_datetime = row["visit_start_datetime"]
+        end_datetime = row["visit_end_datetime"]
+        if (
+            start_datetime is not None
+            and end_datetime is not None
+            and end_datetime < start_datetime
+        ):
+            raise ValueError("VISIT_OCCURRENCE visit_end_datetime precedes visit_start_datetime")
+    return normalized
+
+
+def _normalize_integer(value: object, column: str) -> int | None:
+    if _is_missing(value):
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"VISIT_OCCURRENCE {column} must be an integer")
+    try:
+        numeric_value = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        raise ValueError(f"VISIT_OCCURRENCE {column} must be an integer") from None
+    if not numeric_value.is_finite() or numeric_value != numeric_value.to_integral_value():
+        raise ValueError(f"VISIT_OCCURRENCE {column} must be an integer")
+    integer_value = int(numeric_value)
+    if not OMOP_INTEGER_MIN <= integer_value <= OMOP_INTEGER_MAX:
+        raise ValueError(f"VISIT_OCCURRENCE {column} is outside the signed 32-bit integer range")
+    return integer_value
+
+
+def _normalize_temporal(
+    value: object,
+    column: str,
+    *,
+    date_only: bool,
+) -> date | datetime | None:
+    if _is_missing(value):
+        return None
+    try:
+        timestamp = pd.Timestamp(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"VISIT_OCCURRENCE {column} is invalid") from None
+    if pd.isna(timestamp) or timestamp.tzinfo is not None:
+        raise ValueError(f"VISIT_OCCURRENCE {column} is invalid")
+    return timestamp.date() if date_only else timestamp.to_pydatetime()
+
+
+def _is_missing(value: object) -> bool:
+    if value is None or value is pd.NA or value is pd.NaT:
+        return True
+    missing = pd.isna(value)
+    return bool(missing) if isinstance(missing, bool) else False
+
+
+def _validate_vocabulary_concepts(
+    engine: Engine,
+    visits: pd.DataFrame,
+    target_schema: str,
+) -> None:
+    concept_ids = sorted(
+        {
+            int(value)
+            for column in ("visit_concept_id", "visit_type_concept_id")
+            for value in visits[column].dropna().tolist()
+        }
+    )
+    if not concept_ids:
+        return
+    lookup = ConceptLookup(VocabularyRepository(engine, schema=target_schema))
+    concepts = lookup.lookup_by_ids(concept_ids)
+    today = date.today()
+    for row in visits.to_dict(orient="records"):
+        for column in ("visit_concept_id", "visit_type_concept_id"):
+            concept_id = row[column]
+            concept = concepts.get(concept_id)
+            if (
+                concept is None
+                or concept.invalid_reason is not None
+                or concept.valid_start_date is None
+                or concept.valid_end_date is None
+                or concept.valid_start_date > today
+                or concept.valid_end_date < today
+            ):
+                raise ValueError("VISIT_OCCURRENCE concept is not currently valid in the installed Vocabulary")
+            if column == "visit_concept_id" and (
+                concept.domain_id != "Visit" or concept.standard_concept != "S"
+            ):
+                raise ValueError("VISIT_OCCURRENCE visit concept is not a standard Visit concept")
+
+
+def _reflect_target_tables(
+    connection: Connection,
+    target_schema: str,
+) -> tuple[Table, Table]:
+    visit_table = Table(
+        "visit_occurrence",
+        MetaData(),
+        schema=target_schema,
+        autoload_with=connection,
+    )
+    if set(visit_table.columns.keys()) != set(OMOP_VISIT_OCCURRENCE_COLUMNS):
+        raise ValueError("Target visit_occurrence table must contain exactly 17 OMOP columns")
+    primary_key_columns = {column.name for column in visit_table.primary_key.columns}
+    if "visit_occurrence_id" not in primary_key_columns:
+        raise ValueError("Target visit_occurrence_id must have a uniqueness constraint")
+
+    person_table = Table(
+        "person",
+        MetaData(),
+        schema=target_schema,
+        autoload_with=connection,
+    )
+    if "person_id" not in person_table.columns:
+        raise ValueError("Target PERSON table is missing person_id")
+    return visit_table, person_table
+
+
+def _process_visits(
+    connection: Connection,
+    visit_table: Table,
+    person_table: Table,
+    visits: pd.DataFrame,
+    *,
+    execute: bool,
+) -> VisitLoadResult:
+    records = visits.to_dict(orient="records")
+    person_ids = sorted({int(record["person_id"]) for record in records})
+    existing_people = _find_ids(connection, person_table, "person_id", person_ids)
+    if missing_people := set(person_ids) - existing_people:
+        raise ValueError("VISIT_OCCURRENCE references a person_id absent from target PERSON")
+
+    visit_ids = [int(record["visit_occurrence_id"]) for record in records]
+    existing_visits = _find_ids(
+        connection,
+        visit_table,
+        "visit_occurrence_id",
+        visit_ids,
+    )
+    new_records = [
+        record
+        for record in records
+        if int(record["visit_occurrence_id"]) not in existing_visits
+    ]
+    if execute and new_records:
+        connection.execute(visit_table.insert(), new_records)
+
+    return VisitLoadResult(
+        input_rows=len(records),
+        valid_rows=len(records),
+        existing_id_conflicts=len(existing_visits),
+        loaded_rows=len(new_records) if execute else 0,
+        dry_run=not execute,
+    )
+
+
+def _find_ids(
+    connection: Connection,
+    table: Table,
+    column_name: str,
+    identifiers: Iterable[int],
+) -> set[int]:
+    values = list(dict.fromkeys(identifiers))
+    existing: set[int] = set()
+    for offset in range(0, len(values), EXISTING_ID_QUERY_CHUNK_SIZE):
+        batch = values[offset : offset + EXISTING_ID_QUERY_CHUNK_SIZE]
+        identifier_column = table.c[column_name]
+        existing.update(
+            int(value)
+            for value in connection.execute(
+                select(identifier_column).where(identifier_column.in_(batch))
+            ).scalars()
+        )
+    return existing

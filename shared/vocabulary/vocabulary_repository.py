@@ -194,6 +194,19 @@ class VocabularyRepository:
                 )
         return found
 
+    def get_vocabulary_version(self, vocabulary_id: str) -> str | None:
+        """Return the installed version for one exact vocabulary identifier."""
+        if not vocabulary_id:
+            raise ValueError("vocabulary_id must not be empty")
+        with read_only_connection(self.engine) as connection:
+            vocabulary = self._table(connection, "vocabulary")
+            result = connection.execute(
+                select(vocabulary.c.vocabulary_version).where(
+                    vocabulary.c.vocabulary_id == vocabulary_id
+                )
+            ).scalar_one_or_none()
+        return None if result is None else str(result)
+
     def lookup_concepts_by_codes(
         self,
         vocabulary_id: str,

@@ -10,6 +10,7 @@ class MappingStatus(str, Enum):
     UNMAPPED = "unmapped"
     AMBIGUOUS = "ambiguous"
     INVALID = "invalid"
+    PENDING_REVIEW = "pending_review"
 
 
 class LocalMappingStatus(str, Enum):
@@ -80,6 +81,7 @@ class LocalMapping:
     vocabulary_version: str
     reviewed_by: str | None
     reviewed_at: str | None
+    source_catalog_id: int | None = None
 
 
 @dataclass(frozen=True)

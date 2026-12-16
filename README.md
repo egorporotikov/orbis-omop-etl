@@ -111,6 +111,38 @@ classification. Status rows with no matching fall are reported as unmatched.
 Repeated `fallid` values in the fall export are rejected as invalid, while
 repeated status rows do not create additional visits.
 
+Centralized VISIT mapping candidates are recorded in
+[`mappings/visit_occurrence_mapping.json`](./mappings/visit_occurrence_mapping.json).
+They preserve the existing 1 to 9202 and 11 to 9201 classification, including
+inpatient precedence when both statuses are present, but both mappings remain
+`pending` and do not drive transformation. The configured source is
+`ORBIS.fall_status.fallstatus`; the PostgreSQL extractor aliases that source
+column as `fallstatusid` internally. Catalog 85656 is a candidate only: the
+correct `v_catalog_lang` key field (`dbuid`, `lid`, or `cc`) has not been
+confirmed, so the shared catalog resolver is deliberately configured to return
+`PENDING_REVIEW` without querying by an assumed key.
+
+`shared.visit_occurrence_mapping.validate_visit_target_concepts` reuses the
+shared `ConceptLookup` to check concepts 9201 (Inpatient Visit), 9202
+(Outpatient Visit), and 32817 (EHR) for existence, name, vocabulary, domain,
+standard status, invalid reason, validity dates, and installed vocabulary
+version. The configuration records versions as `UNVERIFIED`; a live installed
+version was not available for this review. A failed or unverified check must
+remain unresolved. Mapping approval requires source-owner confirmation of the
+catalog binding, vocabulary-version verification, and clinical approval; no
+mapping is represented as clinically approved.
+
+The non-invasive `compare_visit_mapping_shadow` function accepts synthetic or
+in-memory transformed candidates and returns aggregate matching, differing,
+and unresolved counts only. Its synthetic fixture comparison produced 2
+matching, 1 differing, and 2 unresolved records for resolved, unknown, and
+missing statuses. Separate synthetic cases cover ambiguous, unapproved, invalid,
+and vocabulary-version-mismatch resolutions. With the shipped pending configuration,
+the five-record fixture produced 0 matching, 0 differing, and 5 unresolved
+(three pending catalog bindings, one unknown status, and one missing status).
+These are synthetic test results, not production-data measurements. Neither
+the transformer nor the PostgreSQL load path is changed by shadow comparison.
+
 Identifiers are normalized as signed 32-bit OMOP integers, so leading zeroes
 are treated as padding; the raw `fallid` text is retained in
 `visit_source_value`. Dates and timestamps use the PERSON pipeline's day-first
@@ -153,16 +185,65 @@ with synthetic inputs during development; do not use them to change visit
 selection until clinical/source approval and a separately reviewed
 integration.
 
+## Shared ORBIS catalog and vocabulary resolution
+
+`shared.vocabulary.OrbisCatalogResolver` extends the existing shared vocabulary
+services; it does not introduce a second mapping engine. It uses
+`OrbisCatalogRepository` for exact localized lookups from
+`orbis.v_catalog_lang`, `LocalMappingRegistry` for reviewed local mappings,
+and the existing `VocabularyRepository` / `ConceptLookup` for target concept
+resolution. Catalog results include `catalog_id`, `dbuid`, `lid`, `cc`,
+`shorttext`, `longtext`, and language. The read view is used for language-aware
+catalog text; `catalogdef` and `catalogtext` remain the underlying ORBIS catalog
+definition and text sources.
+
+The supported catalog identifiers are 13060 (PERSON sex), 85656 (VISIT status),
+and 12511 (movement types). A catalog identifier alone does not establish that
+a particular ORBIS field uses that catalog. Each `CatalogFieldBinding` must
+explicitly state the source field, catalog ID, source input key (`dbuid`, `lid`,
+or `cc`), and the catalog key used to look up the reviewed local mapping.
+Bindings default to `pending`; a binding is applied only when it is marked
+`verified` with provenance. This prevents a source value from being assumed to
+be a `dbuid` and prevents catalog labels or text similarity from creating
+mappings.
+
+Local mapping entries continue to use the existing registry schema and can add
+`source_catalog_id`. For catalog resolution, the mapping's `source_system` must
+be the exact field-specific source name, its `source_code` must match the
+configured catalog mapping key, and its `source_catalog_id` must match the
+verified binding. Only registry entries explicitly approved with reviewer,
+review date, and provenance proceed to target resolution. Pending mappings
+return `PENDING_REVIEW`; they are never auto-approved.
+
+The resolver returns structured `MAPPED`, `UNMAPPED`, `AMBIGUOUS`, `INVALID`,
+or `PENDING_REVIEW` results. A mapped target is resolved only by exact concept
+ID or exact vocabulary/code through the existing repository. The target must
+exist, be standard, have no invalid reason, satisfy the configured domain and
+validity dates, and match the installed vocabulary version recorded on the
+mapping. Batch resolution uses bounded SQL chunks and a size-limited catalog
+cache. Source values, catalog labels, and mapping provenance remain available
+in the result for controlled application use; do not log or export patient-level
+rows. All catalog and vocabulary access is read-only.
+
+### Mapping questions pending confirmation
+
+- Confirm the source-field binding and code interpretation for each use of catalog 13060, including the distinction between `natperson.sex` and `natperson.geschlecht`.
+- Confirm whether `ORBIS.fall_status.fallstatus` uses catalog 85656, and which of `dbuid`, `lid`, or `cc` is the input and mapping key. Do not equate the source value with `dbuid` without source/catalog evidence.
+- Confirm the movement field bound to catalog 12511 and whether its source values correspond to `dbuid`, `lid`, or `cc`.
+- Confirm ORBIS language codes and pin the approved OMOP vocabulary version in each local mapping.
+- Add reviewed local mappings only after source semantics, target domain, and clinical meaning are approved. No source-to-target mapping is inferred from catalog descriptions alone.
+
 ## Direct PostgreSQL extraction
 
 The PostgreSQL PERSON and VISIT_OCCURRENCE runners are independent and reuse
-the shared `.env` settings and `postgresql+psycopg` engine. Both run their
-source transaction in read-only mode, fetch results in batches, and default
-to a 50-row source limit (`--batch-size` defaults to 1000). They keep extracted,
-transformed, and quality-report data in memory; the command-line runners log
-aggregate counts only and do not write patient rows or row-level reports to
-local files. PostgreSQL errors are logged by exception type only, not with
-query parameters or row values.
+the shared `.env` settings and `postgresql+psycopg` engine. Their normal
+extraction paths are read-only, fetch results in batches, and default to a
+50-row source limit (`--batch-size` defaults to 1000). Extracted, transformed,
+and quality-report data stays in memory; runners log aggregate counts only and
+do not write row-level reports to local files. The controlled VISIT_OCCURRENCE
+write path requires explicit authorization and is documented below. PostgreSQL
+errors are logged by exception type only, not with query parameters or row
+values.
 
 Run either pipeline from the repository root:
 
@@ -172,12 +253,97 @@ python run_person_postgres_etl.py --end-to-end-dry-run --batch-size 500 --row-li
 python run_visit_occurrence_postgres_etl.py --batch-size 500 --row-limit 50
 ```
 
+The PERSON PostgreSQL runner now performs a read-only end-to-end dry-run by
+default. For the initial controlled load, specify one source `person_id` and
+`--row-limit 1`; execution additionally requires both explicit opt-in flags and
+the `missing-in-omop` selection mode:
+
+```powershell
+python run_person_postgres_etl.py `
+  --selection-mode missing-in-omop `
+  --person-id <PERSON_ID> `
+  --row-limit 1
+```
+
+Review the aggregate result before authorizing a write. Proceed only when the
+dry-run reports one source row, one valid row, zero rejected rows, zero
+existing-ID conflicts, and one new row ready. The controlled execute command
+is:
+
+```powershell
+python run_person_postgres_etl.py `
+  --selection-mode missing-in-omop `
+  --person-id <PERSON_ID> `
+  --row-limit 1 `
+  --execute `
+  --authorize-single-patient-load
+```
+
+The runner rejects execution without authorization, without one explicit ID,
+with any selection mode other than `missing-in-omop`, or with a row limit other
+than 1. It refuses to write unless exactly one valid, non-cancelled source row
+survives the existing transform and validator. No row-level reports are
+written. After execution, repeat the dry-run command: the selected patient
+should no longer appear in `missing-in-omop`. As a database-side check, run a
+parameterized `COUNT(*)` for that ID against the configured target PERSON table
+and confirm the count is exactly one; do not select or export the row itself.
+The DataFrame loader rechecks target IDs inside its transaction, skips existing
+IDs without updating them, and rolls back the transaction if an insert fails.
+
 The VISIT_OCCURRENCE PostgreSQL runner defaults to completed-case selection:
 `--selection-mode completed` applies `falltyp = 2` before ordering and applying
 the row limit. Use `--selection-mode all` to retain the previous unfiltered
 source selection; the existing validator will continue to classify non-2
-values as excluded. Both modes keep the same read-only extraction and
-aggregate-only diagnostics.
+values as excluded. The normal extraction command remains read-only. For a
+target-aware check of one completed source fall, specify `--visit-id` and a row
+limit of 1:
+
+```powershell
+python run_visit_occurrence_postgres_etl.py `
+  --selection-mode completed `
+  --visit-id <VISIT_ID> `
+  --row-limit 1 `
+  --end-to-end-dry-run
+```
+
+Proceed only when the aggregate result reports one source fall, one valid visit,
+zero rejected falls, and zero existing-ID conflicts. The dry-run also checks
+that `person_id` exists in the configured target PERSON table and that the
+visit and type concepts are currently valid in the installed Vocabulary. It
+validates the exact 17-column target contract, required values, dates, and
+signed 32-bit integer ranges.
+
+The controlled execute command is:
+
+```powershell
+python run_visit_occurrence_postgres_etl.py `
+  --selection-mode completed `
+  --visit-id <VISIT_ID> `
+  --row-limit 1 `
+  --execute `
+  --authorize-single-visit-load
+```
+
+The loader rechecks PERSON references and target visit ID availability inside
+the loading transaction. A matching numeric visit ID is treated only as an ID
+conflict, not proof that the source encounters are identical; existing rows are
+never overwritten. Repeating the dry-run after a successful load should report
+one existing-ID conflict and no new row. For a database-side check, use a
+parameterized query and confirm the visit count and person join count are each
+one, without selecting or exporting row data:
+
+```sql
+SELECT COUNT(*)
+FROM dev_omop.visit_occurrence
+WHERE visit_occurrence_id = :visit_id;
+
+SELECT COUNT(*)
+FROM dev_omop.visit_occurrence AS visit
+JOIN dev_omop.person AS person ON person.person_id = visit.person_id
+WHERE visit.visit_occurrence_id = :visit_id;
+```
+
+The ORBIS source tables are never modified, and no patient-level CSV is written.
 
 PERSON extraction selects only `patient.persnr` joined to
 `natperson.persnr`, `natperson.gebdat`, `natperson.geschlecht`,

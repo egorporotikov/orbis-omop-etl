@@ -1,6 +1,6 @@
 # ORBIS-to-OMOP CDM v5.4: VISIT_OCCURRENCE Mapping Specification
 
-**Version:** 1.0  
+**Version:** 1.1
 **Status:** Draft for clinical and source-system review  
 **Scope:** ORBIS `fall`, `fall_aufenthalt`, `fall_ambu`, and `fall_status` to OMOP CDM v5.4 `VISIT_OCCURRENCE` and candidate `VISIT_DETAIL`  
 **Implementation constraint:** Preserve the existing `falltyp = 2` transformation. This specification does not authorize or implement new mappings.
@@ -130,6 +130,58 @@ The existing `falltyp = 2` transformation is described in the project [README](.
 | `preceding_visit_occurrence_id` | Existing null. No rule for ordering multiple encounters is approved. | Preserve current behavior; any linkage is **PENDING REVIEW**. |
 
 **Selection rule:** retain the current `falltyp = 2` eligibility rule unchanged. Do not add `falltyp` values 0, 1, 3, or 5 to the output based only on their case-status labels. Their current exclusion is existing pipeline behavior, not a conclusion that these cases can never contain an actual encounter.
+
+## 6.1 Centralized VISIT concept candidates and validation
+
+The candidate mappings are centralized in
+[`mappings/visit_occurrence_mapping.json`](../mappings/visit_occurrence_mapping.json)
+and loaded through `LocalMappingRegistry`. The source field is
+`ORBIS.fall_status.fallstatus`; the PostgreSQL extractor aliases this database
+column to `fallstatusid` in its internal dataframe. Candidate catalog 85656 is
+recorded, but the binding remains **PENDING_REVIEW** with no `input_code_field`
+or `mapping_code_field` selected. In particular, the source values 1 and 11
+have not been established as `dbuid`; no catalog lookup key is inferred from
+those values.
+
+| Source code | Existing target | Central status | Mapping provenance |
+|---:|---|---|---|
+| 1 | 9202, Outpatient Visit | **PENDING_REVIEW** | Existing transformer behavior; catalog binding and clinical approval pending. |
+| 11 | 9201, Inpatient Visit | **PENDING_REVIEW** | Existing transformer behavior; catalog binding and clinical approval pending. |
+
+When both 1 and 11 occur for one fall, status 11 continues to take precedence.
+This is preserved implementation behavior, not a claim that the clinical
+precedence has been approved. Unknown and missing statuses do not receive a
+central target. No `reviewed_by` or `reviewed_at` values are set, so the local
+registry cannot treat these candidates as approved.
+
+The shared vocabulary engine is used by
+`validate_visit_target_concepts` to check the configured 9201, 9202, and 32817
+targets for existence, expected name and vocabulary, domain, standard status,
+invalid reason, validity dates, and installed vocabulary version. The current
+configuration records each version as `UNVERIFIED`; no live ORBIS catalog or
+OMOP vocabulary query was performed for this change. A missing concept,
+metadata mismatch, invalid concept, expired concept, or version mismatch must
+remain unresolved. The 9201 and 9202 concepts are in domain `Visit`; 32817
+(`EHR`) is checked in domain `Type Concept`.
+
+Shadow comparison is provided by `compare_visit_mapping_shadow`. It compares
+the current transformed `visit_concept_id` with the shared resolver result and
+returns aggregate counts only; it does not change candidate or load outputs.
+Synthetic tests report 2 matching, 1 differing, and 2 unresolved in a fixture
+covering resolved, unknown, and missing outcomes. Separate cases cover
+ambiguous, unapproved, invalid-target, and vocabulary-version-mismatch results. With the
+shipped pending binding, the five-record fixture reports 0 matching, 0
+differing, and 5 unresolved: three recognized values blocked by the catalog
+binding, one unknown status, and one missing status. These counts describe
+synthetic fixtures only, not ORBIS production records.
+
+### Remaining mapping approvals
+
+- ORBIS source owner: confirm that `fall_status.fallstatus` is governed by catalog 85656.
+- ORBIS source owner: identify the correct catalog `input_code_field` and `mapping_code_field` (`dbuid`, `lid`, or `cc`) using catalog data/schema evidence; do not assume equality with `dbuid`.
+- Vocabulary steward: verify the installed vocabulary versions and target metadata for 9201, 9202, and 32817.
+- Clinical reviewer: approve or reject the visit classification meanings and 11-over-1 precedence.
+- Mapping owner: record provenance, approver, review date, and verified vocabulary version before changing either mapping to approved.
 
 ## 7. Candidate VISIT_DETAIL mappings
 

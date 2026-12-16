@@ -32,6 +32,7 @@ from extract.visit_occurrence_postgres_extract import (
 from run_person_postgres_etl import (
     run_person_postgres_end_to_end_dry_run,
     run_person_postgres_etl,
+    run_person_postgres_single_patient_load,
 )
 from run_visit_occurrence_postgres_etl import run_visit_occurrence_postgres_etl
 
@@ -304,6 +305,46 @@ class PostgresExtractionTests(unittest.TestCase):
         self.assertTrue(result.load_result.dry_run)
         self.assertFalse({"INSERT", "UPDATE", "DELETE"} & set(statements))
 
+    def test_visit_extractor_can_select_one_exact_completed_fall(self) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                self.fall.insert(),
+                [
+                    {
+                        "fallid": 601,
+                        "persnr": 701,
+                        "aufndat": datetime(2024, 1, 1),
+                        "entldat": datetime(2024, 1, 2),
+                        "falltyp": 2,
+                    },
+                    {
+                        "fallid": 602,
+                        "persnr": 702,
+                        "aufndat": datetime(2024, 1, 1),
+                        "entldat": datetime(2024, 1, 2),
+                        "falltyp": 1,
+                    },
+                ],
+            )
+            connection.execute(
+                self.fall_status.insert(),
+                [
+                    {"fallid": 601, "fallstatus": 11, "fallstatusid": 11},
+                    {"fallid": 602, "fallstatus": 1, "fallstatusid": 1},
+                ],
+            )
+
+        falls, statuses = extract_visit_occurrence_postgres(
+            self.engine,
+            source_schema="main",
+            row_limit=1,
+            selection_mode="completed",
+            visit_ids=[601],
+        )
+
+        self.assertEqual(falls["fallid"].tolist(), [601])
+        self.assertEqual(statuses["fallid"].tolist(), [601])
+
     def test_person_selection_mode_rejects_unknown_values(self) -> None:
         with self.assertRaisesRegex(ValueError, "selection_mode must be"):
             extract_person_postgres(
@@ -398,6 +439,48 @@ class PostgresExtractionTests(unittest.TestCase):
                 row_limit=51,
                 target_schema="main",
             )
+
+    def test_authorized_single_patient_load_inserts_exactly_the_selected_person(self) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                self.patient.insert().values(
+                    persnr=501,
+                    unselected_patient_field="synthetic",
+                )
+            )
+            connection.execute(
+                self.natperson.insert().values(
+                    persnr=501,
+                    gebdat=datetime(1980, 1, 2),
+                    geschlecht="M",
+                    sex=13062,
+                    storno_datum=None,
+                )
+            )
+
+        with self.assertRaisesRegex(ValueError, "explicit authorization"):
+            run_person_postgres_single_patient_load(
+                self.engine,
+                501,
+                source_schema="main",
+                target_schema="main",
+                execute=True,
+            )
+
+        result = run_person_postgres_single_patient_load(
+            self.engine,
+            501,
+            source_schema="main",
+            target_schema="main",
+            authorized=True,
+            execute=True,
+        )
+        self.assertEqual(result.source_records, 1)
+        self.assertEqual(result.valid_records, 1)
+        self.assertEqual(result.load_result.loaded_rows, 1)
+        with self.engine.connect() as connection:
+            ids = connection.execute(select(self.person_target.c.person_id)).scalars().all()
+        self.assertEqual(ids, [501])
 
     def test_visit_extract_uses_fallstatus_not_fallstatusid_and_preserves_rules(self) -> None:
         with self.engine.begin() as connection:

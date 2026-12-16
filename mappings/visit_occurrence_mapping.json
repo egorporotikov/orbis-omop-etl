@@ -1,0 +1,58 @@
+{
+  "version": "1.0",
+  "source_field": "ORBIS.fall_status.fallstatus",
+  "source_catalog_id": 85656,
+  "language": "de",
+  "catalog_binding": {
+    "status": "pending",
+    "input_code_field": null,
+    "mapping_code_field": null,
+    "provenance": null
+  },
+  "target_concepts": [
+    {
+      "concept_id": 9201,
+      "concept_name": "Inpatient Visit",
+      "vocabulary_id": "Visit",
+      "domain_id": "Visit",
+      "standard_concept": "S",
+      "vocabulary_version": "UNVERIFIED"
+    },
+    {
+      "concept_id": 9202,
+      "concept_name": "Outpatient Visit",
+      "vocabulary_id": "Visit",
+      "domain_id": "Visit",
+      "standard_concept": "S",
+      "vocabulary_version": "UNVERIFIED"
+    },
+    {
+      "concept_id": 32817,
+      "concept_name": "EHR",
+      "vocabulary_id": "Type Concept",
+      "domain_id": "Type Concept",
+      "standard_concept": "S",
+      "vocabulary_version": "UNVERIFIED"
+    }
+  ],
+  "mappings": [
+    {
+      "source_system": "ORBIS.fall_status.fallstatus",
+      "source_code": "1",
+      "source_catalog_id": 85656,
+      "target_concept_id": 9202,
+      "approval_status": "pending",
+      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog key binding and clinical approval pending",
+      "vocabulary_version": "UNVERIFIED"
+    },
+    {
+      "source_system": "ORBIS.fall_status.fallstatus",
+      "source_code": "11",
+      "source_catalog_id": 85656,
+      "target_concept_id": 9201,
+      "approval_status": "pending",
+      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog key binding and clinical approval pending",
+      "vocabulary_version": "UNVERIFIED"
+    }
+  ]
+}

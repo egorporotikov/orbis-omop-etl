@@ -3,6 +3,7 @@
 import argparse
 import logging
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import pandas as pd
@@ -79,6 +80,8 @@ def _run_person_postgres_pipeline(
     row_limit: int | None,
     target_schema: str,
     selection_mode: PersonSelectionMode,
+    person_ids: Iterable[int] | None = None,
+    exclude_cancelled: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, int]]:
     """Run the shared in-memory extraction, transformation, and validation path."""
     gender_mapper = get_default_person_gender_mapper()
@@ -94,6 +97,7 @@ def _run_person_postgres_pipeline(
         source_schema=source_schema,
         batch_size=batch_size,
         row_limit=row_limit,
+        person_ids=person_ids,
         selection_mode=selection_mode,
         target_schema=target_schema,
     )
@@ -106,6 +110,7 @@ def _run_person_postgres_pipeline(
     valid_person, quality_records = validate_person_records(
         source,
         transformed,
+        exclude_cancelled=exclude_cancelled,
         gender_mapper=gender_mapper,
     )
     quality_metrics = summarize_person_quality(
@@ -116,6 +121,59 @@ def _run_person_postgres_pipeline(
     )
     log_person_quality_summary(quality_metrics, LOGGER)
     return valid_person, quality_records, quality_metrics
+
+
+def run_person_postgres_single_patient_load(
+    engine: Engine,
+    person_id: int,
+    *,
+    authorized: bool = False,
+    execute: bool = False,
+    source_schema: str = "orbis",
+    batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
+    target_schema: str = "dev_omop",
+    selection_mode: PersonSelectionMode = "missing-in-omop",
+) -> PersonPostgresDryRunResult:
+    """Run the shared pipeline for one selected ID, writing only when authorized."""
+    if not isinstance(person_id, int) or isinstance(person_id, bool):
+        raise ValueError("person_id must be an integer")
+    if selection_mode != "missing-in-omop":
+        raise ValueError("single-patient PERSON loads require missing-in-omop selection")
+    if execute and not authorized:
+        raise ValueError("single-patient PERSON execution requires explicit authorization")
+
+    valid_person, quality_records, quality_metrics = _run_person_postgres_pipeline(
+        engine,
+        source_schema=source_schema,
+        batch_size=batch_size,
+        row_limit=1,
+        target_schema=target_schema,
+        selection_mode=selection_mode,
+        person_ids=[person_id],
+        exclude_cancelled=True,
+    )
+    if execute and (
+        quality_metrics["source_records"] != 1
+        or quality_metrics["valid_records"] != 1
+        or quality_metrics["rejected_records"] != 0
+    ):
+        raise ValueError("single-patient PERSON execution requires exactly one valid source row")
+
+    load_result = load_person(
+        engine,
+        valid_person,
+        target_schema=target_schema,
+        execute=execute,
+        batch_size=batch_size,
+    )
+    return PersonPostgresDryRunResult(
+        source_records=quality_metrics["source_records"],
+        valid_records=quality_metrics["valid_records"],
+        rejected_records=quality_metrics["rejected_records"],
+        quality_records=len(quality_records),
+        valid_records_with_warnings=quality_metrics["valid_records_with_warnings"],
+        load_result=load_result,
+    )
 
 
 def run_person_postgres_end_to_end_dry_run(
@@ -178,7 +236,7 @@ def main() -> int:
     parser.add_argument(
         "--selection-mode",
         choices=("all", "missing-in-omop"),
-        default="all",
+        default="missing-in-omop",
         help=(
             "Source selection: all joined PERSON rows, or only non-cancelled rows "
             "with valid birth dates whose IDs are absent from OMOP."
@@ -188,18 +246,70 @@ def main() -> int:
         "--end-to-end-dry-run",
         action="store_true",
         help=(
-            "Also validate the OMOP target and check existing PERSON IDs without "
-            f"writing; this mode is capped at {MAX_END_TO_END_DRY_RUN_ROWS} source rows."
+            "Compatibility option; the read-only end-to-end dry-run is the default "
+            f"and is capped at {MAX_END_TO_END_DRY_RUN_ROWS} source rows."
         ),
+    )
+    parser.add_argument(
+        "--person-id",
+        type=int,
+        help="Select one source patient for a single-patient dry-run or execution.",
+    )
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="Insert the selected single patient; requires explicit authorization.",
+    )
+    parser.add_argument(
+        "--authorize-single-patient-load",
+        action="store_true",
+        help="Explicitly authorize the one-patient PostgreSQL write when used with --execute.",
     )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    if args.execute and not args.authorize_single_patient_load:
+        parser.error("--execute requires --authorize-single-patient-load")
+    if args.authorize_single_patient_load and not args.execute:
+        parser.error("--authorize-single-patient-load requires --execute")
+    if args.execute and args.person_id is None:
+        parser.error("--execute requires --person-id")
+    if args.execute and args.selection_mode != "missing-in-omop":
+        parser.error("--execute requires --selection-mode missing-in-omop")
+    if args.execute and args.row_limit != 1:
+        parser.error("--execute requires --row-limit 1")
+    if args.person_id is not None and args.row_limit != 1:
+        parser.error("--person-id requires --row-limit 1")
 
     engine = None
     try:
         settings = load_settings()
         engine = create_database_engine(settings)
-        if args.end_to_end_dry_run:
+        if args.person_id is not None:
+            result = run_person_postgres_single_patient_load(
+                engine,
+                args.person_id,
+                authorized=args.authorize_single_patient_load,
+                execute=args.execute,
+                source_schema=settings.source_schema,
+                batch_size=args.batch_size,
+                target_schema=settings.target_schema,
+                selection_mode=args.selection_mode,
+            )
+            LOGGER.info(
+                "PERSON single-patient %s complete: source_records=%d "
+                "valid_records=%d rejected_records=%d quality_records=%d "
+                "existing_id_conflicts=%d new_rows_ready=%d loaded_rows=%d",
+                "load" if args.execute else "dry-run",
+                result.source_records,
+                result.valid_records,
+                result.rejected_records,
+                result.quality_records,
+                result.load_result.existing_rows,
+                result.load_result.valid_rows - result.load_result.existing_rows,
+                result.load_result.loaded_rows,
+            )
+        else:
             result = run_person_postgres_end_to_end_dry_run(
                 engine,
                 source_schema=settings.source_schema,
@@ -222,23 +332,9 @@ def main() -> int:
                 result.load_result.valid_rows - result.load_result.existing_rows,
                 result.load_result.loaded_rows,
             )
-        else:
-            valid_person, quality_report = run_person_postgres_etl(
-                engine,
-                source_schema=settings.source_schema,
-                batch_size=args.batch_size,
-                row_limit=args.row_limit,
-                target_schema=settings.target_schema,
-                selection_mode=args.selection_mode,
-            )
-            LOGGER.info(
-                "PERSON PostgreSQL run complete: %d valid rows, %d quality records",
-                len(valid_person),
-                len(quality_report),
-            )
         return 0
     except (OSError, ValueError, SQLAlchemyError, pd.errors.ParserError) as exc:
-        LOGGER.error("PERSON PostgreSQL run failed (%s)", type(exc).__name__)
+        LOGGER.exception("PERSON PostgreSQL run failed")
         return 1
     finally:
         if engine is not None:
