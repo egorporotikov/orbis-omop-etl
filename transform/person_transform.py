@@ -133,7 +133,7 @@ def transform_person(
             "year_of_birth": birth_dates.dt.year.astype("Int64"),
             "month_of_birth": birth_dates.dt.month.astype("Int64"),
             "day_of_birth": birth_dates.dt.day.astype("Int64"),
-            "birth_datetime": pd.NaT,
+            "birth_datetime": birth_dates,
             "race_concept_id": 0,
             "ethnicity_concept_id": 0,
             "location_id": pd.NA,

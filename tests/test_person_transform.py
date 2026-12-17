@@ -56,7 +56,10 @@ class PersonTransformTests(unittest.TestCase):
             ),
             (1980, 12, 31),
         )
-        self.assertTrue(pd.isna(person.loc[0, "birth_datetime"]))
+        self.assertEqual(
+            person.loc[0, "birth_datetime"],
+            pd.Timestamp("1980-12-31 00:00:00"),
+        )
         self.assertEqual(person.loc[0, "race_concept_id"], 0)
         self.assertEqual(person.loc[0, "ethnicity_concept_id"], 0)
         self.assertEqual(person.loc[0, "gender_source_concept_id"], 0)
@@ -70,6 +73,78 @@ class PersonTransformTests(unittest.TestCase):
             "ethnicity_source_value",
         ):
             self.assertTrue(pd.isna(person.loc[0, column]), column)
+
+    def test_birth_datetime_populated_from_german_and_iso_dates(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2", "3"],
+                "gebdat": ["31.12.1980", "1985-06-15", "01/02/2020"],
+                "geschlecht": ["M"] * 3,
+            }
+        )
+
+        person = transform_person(source)
+
+        self.assertEqual(
+            person["birth_datetime"].tolist(),
+            [
+                pd.Timestamp("1980-12-31 00:00:00"),
+                pd.Timestamp("1985-06-15 00:00:00"),
+                pd.Timestamp("2020-02-01 00:00:00"),
+            ],
+        )
+
+    def test_missing_and_invalid_birth_dates_keep_birth_datetime_null(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": ["1", "2", "3", "4"],
+                "gebdat": [None, "", "not-a-date", "29.02.2019"],
+                "geschlecht": ["M"] * 4,
+            }
+        )
+
+        person = transform_person(source)
+
+        self.assertTrue(person["birth_datetime"].isna().all())
+        self.assertTrue(person["year_of_birth"].isna().all())
+        self.assertTrue(person["month_of_birth"].isna().all())
+        self.assertTrue(person["day_of_birth"].isna().all())
+
+    def test_birth_datetime_is_consistent_with_birth_date_components(self) -> None:
+        source = pd.DataFrame(
+            {
+                "persnr": [str(index) for index in range(1, 8)],
+                "gebdat": [
+                    "2020-02-29",
+                    "31.12.1980",
+                    None,
+                    "",
+                    "not-a-date",
+                    "01/02/2020",
+                    "29.02.2019",
+                ],
+                "geschlecht": ["M"] * 7,
+            }
+        )
+
+        person = transform_person(source)
+
+        self.assertEqual(
+            person["birth_datetime"].isna().tolist(),
+            person["year_of_birth"].isna().tolist(),
+        )
+        self.assertEqual(
+            person["birth_datetime"].dt.year.dropna().tolist(),
+            person["year_of_birth"].dropna().tolist(),
+        )
+        self.assertEqual(
+            person["birth_datetime"].dt.month.dropna().tolist(),
+            person["month_of_birth"].dropna().tolist(),
+        )
+        self.assertEqual(
+            person["birth_datetime"].dt.day.dropna().tolist(),
+            person["day_of_birth"].dropna().tolist(),
+        )
 
     def test_all_default_gender_mappings_and_unknown_fallback(self) -> None:
         source = pd.DataFrame(

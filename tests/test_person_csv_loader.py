@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -107,6 +108,26 @@ class PersonCsvLoaderTests(unittest.TestCase):
             "ethnicity_source_value": None,
             "ethnicity_source_concept_id": None,
         }
+
+    def test_birth_datetime_round_trips_as_datetime_value(self) -> None:
+        row = self._person_row("0007")
+        row["birth_datetime"] = "1980-12-31 00:00:00"
+        self._write_csv([row])
+
+        result = load_person_csv(
+            self.engine,
+            self.input_path,
+            self.report_path,
+            target_schema="main",
+            execute=True,
+        )
+
+        with self.engine.connect() as connection:
+            value = connection.execute(
+                select(self.person_table.c.birth_datetime)
+            ).scalar_one()
+        self.assertEqual(result.loaded_rows, 1)
+        self.assertEqual(value, datetime(1980, 12, 31))
 
     def test_default_dry_run_checks_target_without_inserting(self) -> None:
         self._write_csv([self._person_row("0001")])

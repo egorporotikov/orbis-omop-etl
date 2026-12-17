@@ -2,7 +2,7 @@
 
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -278,8 +278,15 @@ class PersonPipelineIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(rows[1]["gender_source_value"], " w ")
         self.assertEqual(rows[0]["person_source_value"], "1001")
+        self.assertEqual(
+            [row["birth_datetime"] for row in rows],
+            [
+                datetime(2000, 2, 29),
+                datetime(1985, 6, 15),
+                datetime(1980, 12, 31),
+            ],
+        )
         for row in rows:
-            self.assertIsNone(row["birth_datetime"])
             self.assertIsNone(row["location_id"])
             self.assertIsNone(row["provider_id"])
             self.assertIsNone(row["care_site_id"])

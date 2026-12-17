@@ -69,6 +69,7 @@ def load_person_csv(
         yield from pd.read_csv(
             input_path,
             dtype={"person_id": "string"},
+            parse_dates=["birth_datetime"],
             chunksize=batch_size,
         )
 
