@@ -58,8 +58,10 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                 },
                 {
                     "record_type": "fall",
-                    "record_status": "pending_classification",
-                    "quality_issues": "no matching fall_status rows",
+                    "record_status": "pending_review",
+                    "quality_issues": (
+                        "missing visit end datetime; no matching fall_status rows"
+                    ),
                     "aufndat": "2024-01-05",
                     "entldat": None,
                     "falltyp": "2",
@@ -88,7 +90,8 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                 "included_visits": 1,
                 "excluded_visits": 1,
                 "invalid_visits": 1,
-                "pending_classification": 2,
+                "pending_review_visits": 1,
+                "pending_classification": 1,
                 "missing_start_dates": 1,
                 "missing_end_dates": 2,
                 "unsupported_falltyp_values": 1,
@@ -100,7 +103,16 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
             & (groups["record_status"] == "pending_classification")
         ].iloc[0]
         self.assertEqual(pending_group["quality_issues"], "no matching fall_status rows")
-        self.assertEqual(pending_group["record_count"], 2)
+        self.assertEqual(pending_group["record_count"], 1)
+        review_group = groups.loc[
+            (groups["record_type"] == "fall")
+            & (groups["record_status"] == "pending_review")
+        ].iloc[0]
+        self.assertEqual(
+            review_group["quality_issues"],
+            "missing visit end datetime; no matching fall_status rows",
+        )
+        self.assertEqual(review_group["record_count"], 1)
 
     def test_logger_emits_aggregate_values_without_identifiers_or_source_values(self) -> None:
         logger = logging.getLogger("test.visit_occurrence_diagnostics")

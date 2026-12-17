@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -178,13 +179,13 @@ class VisitOccurrenceCsvEtlTests(unittest.TestCase):
         visits, report = validate_visit_occurrence(candidates, status_records)
 
         fall_report = report.loc[report["record_type"] == "fall"]
-        self.assertEqual(visits["visit_occurrence_id"].tolist(), [209])
-        self.assertTrue(pd.isna(visits.loc[0, "visit_end_date"]))
+        self.assertTrue(visits.empty)
         self.assertEqual(
             fall_report["record_status"].tolist(),
-            ["invalid"] * 9 + ["included", "invalid", "invalid"],
+            ["invalid"] * 9 + ["pending_review", "invalid", "invalid"],
         )
         issues_by_fall = fall_report.set_index("fallid")["quality_issues"]
+        self.assertIn("missing visit end datetime", issues_by_fall.loc["209"])
         self.assertIn("missing person identifier", issues_by_fall.loc["201"])
         self.assertIn("persnr must be an integer", issues_by_fall.loc["202"])
         self.assertIn("person_id is outside", issues_by_fall.loc["203"])
@@ -261,7 +262,7 @@ class VisitOccurrenceCsvEtlTests(unittest.TestCase):
                 "visit_source_value": "string",
             },
         )
-        report = pd.read_csv(report_path)
+        report = pd.read_csv(report_path, dtype={"fallid": "string"})
         detail = report.loc[report["dq_report_section"] == "record"]
         statistics = self._summary(report)
         self.assertEqual(counts, (2, 7))
@@ -303,9 +304,18 @@ class VisitOccurrenceCsvEtlTests(unittest.TestCase):
                 "pending_classification",
                 "excluded",
                 "invalid",
-                "pending_classification",
+                "pending_review",
                 "unmatched",
             ],
+        )
+        detail_by_fall = detail.loc[detail["record_type"] == "fall"].set_index("fallid")
+        self.assertIn(
+            "missing visit end datetime",
+            detail_by_fall.loc["00105", "quality_issues"],
+        )
+        self.assertIn(
+            "no matching fall_status rows",
+            detail_by_fall.loc["00105", "quality_issues"],
         )
         self.assertEqual(
             statistics,
@@ -314,12 +324,45 @@ class VisitOccurrenceCsvEtlTests(unittest.TestCase):
                 "source_status_records": 7,
                 "included_records": 2,
                 "excluded_records": 3,
-                "pending_classification_records": 2,
+                "pending_review_records": 1,
+                "pending_classification_records": 1,
                 "invalid_records": 1,
                 "unmatched_records": 1,
                 "visit_records_written": 2,
             },
         )
+
+    def test_completed_visit_end_date_rules(self) -> None:
+        falls = pd.DataFrame(
+            {
+                "fallid": ["301", "302", "303", "304"],
+                "persnr": ["601", "602", "603", "604"],
+                "aufndat": ["2024-05-01"] * 4,
+                "entldat": ["2024-05-05", "", "not-a-date", "2024-04-30"],
+                "falltyp": ["2"] * 4,
+            }
+        )
+        statuses = pd.DataFrame(
+            {
+                "fallid": ["301", "302", "303", "304"],
+                "fallstatusid": ["11", "11", "11", "1"],
+            }
+        )
+
+        candidates, status_records = transform_visit_occurrence(falls, statuses)
+        visits, report = validate_visit_occurrence(candidates, status_records)
+
+        fall_report = report.loc[report["record_type"] == "fall"]
+        self.assertEqual(visits["visit_occurrence_id"].tolist(), [301])
+        self.assertEqual(visits["visit_end_date"].tolist(), [date(2024, 5, 5)])
+        self.assertEqual(
+            fall_report["record_status"].tolist(),
+            ["included", "pending_review", "invalid", "invalid"],
+        )
+        issues_by_fall = fall_report.set_index("fallid")["quality_issues"]
+        self.assertIn("missing visit end datetime", issues_by_fall.loc["302"])
+        self.assertIn("invalid visit end datetime", issues_by_fall.loc["303"])
+        self.assertIn("before visit start datetime", issues_by_fall.loc["304"])
 
     def test_missing_source_columns_are_reported_before_transformation(self) -> None:
         falls = pd.DataFrame(

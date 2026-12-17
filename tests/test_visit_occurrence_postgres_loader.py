@@ -272,6 +272,24 @@ class VisitOccurrencePostgresLoaderTests(unittest.TestCase):
                 target_schema="main",
             )
 
+    def test_missing_visit_end_date_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "visit_end_date is required"):
+            load_visit_occurrence(
+                self.engine,
+                self._frame(self._visit_row(end=None)),
+                target_schema="main",
+                execute=True,
+            )
+        self.assertEqual(self._target_ids(), [])
+
+        with self.assertRaisesRegex(ValueError, "visit_end_date is required"):
+            load_visit_occurrence(
+                self.engine,
+                self._frame(self._visit_row(end=None)),
+                target_schema="main",
+            )
+        self.assertEqual(self._target_ids(), [])
+
     def test_invalid_vocabulary_concepts_are_rejected(self) -> None:
         for column in ("visit_concept_id", "visit_type_concept_id"):
             with self.subTest(column=column):

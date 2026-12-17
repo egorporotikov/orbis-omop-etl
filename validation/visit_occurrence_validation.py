@@ -39,7 +39,7 @@ def validate_visit_occurrence(
     candidates: pd.DataFrame,
     status_records: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split included visits from excluded, invalid, pending, and unmatched records."""
+    """Split included visits from excluded, invalid, pending-review, pending, and unmatched records."""
     required_candidate_columns = {
         *OMOP_VISIT_OCCURRENCE_COLUMNS,
         "_source_record_number",
@@ -118,7 +118,8 @@ def validate_visit_occurrence(
                 issues.append("timezone-aware visit start datetime is not supported")
 
             end_datetime = candidate["_end_datetime"]
-            if not _is_blank(candidate["_entldat_raw"]):
+            end_date_missing = _is_blank(candidate["_entldat_raw"])
+            if not end_date_missing:
                 if end_datetime is None or pd.isna(end_datetime):
                     issues.append("invalid visit end datetime")
                 elif _is_timezone_aware(end_datetime):
@@ -135,22 +136,28 @@ def validate_visit_occurrence(
             ):
                 issues.append("visit end datetime is before visit start datetime")
 
-            if issues:
-                record_status = "invalid"
-            elif candidate["_matched_status_count"] == 0:
-                record_status = "pending_classification"
-                issues.append("no matching fall_status rows")
-            elif 11 in status_ids:
-                record_status = "included"
-            elif 1 in status_ids:
-                record_status = "included"
-            else:
-                record_status = "pending_classification"
+            classification_issue: str | None = None
+            if candidate["_matched_status_count"] == 0:
+                classification_issue = "no matching fall_status rows"
+            elif 11 not in status_ids and 1 not in status_ids:
                 formatted_statuses = ", ".join(str(status_id) for status_id in status_ids)
-                issues.append(
+                classification_issue = (
                     "no inpatient or outpatient classification status"
                     + (f" (statuses: {formatted_statuses})" if formatted_statuses else "")
                 )
+
+            if issues:
+                record_status = "invalid"
+            elif end_date_missing:
+                record_status = "pending_review"
+                issues.append("missing visit end datetime")
+                if classification_issue is not None:
+                    issues.append(classification_issue)
+            elif classification_issue is not None:
+                record_status = "pending_classification"
+                issues.append(classification_issue)
+            else:
+                record_status = "included"
 
         if record_status == "included":
             valid_visits.append(

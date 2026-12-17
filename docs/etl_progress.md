@@ -1,6 +1,6 @@
 ORBIS → OMOP CDM v5.4: Entwicklungsfortschritt
 
-Stand: 15.12.2026
+Stand: 17.12.2026
 
 ## Projektstatus und Architektur
 
@@ -17,6 +17,8 @@ Der vollständige Ablauf wurde mit einem realen ORBIS-Patientendatensatz erfolgr
 ## VISIT_OCCURRENCE
 
 Die PostgreSQL-Extraktion, Transformation und Validierung sind implementiert. Die Transformation erzeugt alle 17 Spalten des OMOP-VISIT_OCCURRENCE-Ziels. Der derzeit implementierte ETL-Auswahlumfang umfasst abgeschlossene Fälle (`falltyp = 2`); die Auswahl wird vor der Begrenzung der extrahierten Zeilen angewendet.
+
+Fehlt bei einem abgeschlossenen Fall das Entlassungsdatum (`entldat`), wird der Fall als `pending_review` klassifiziert und nicht geladen; ein Entlassungsdatum wird nicht erzeugt oder imputiert. Ungültige Enddaten und Enddaten vor dem Startdatum werden als `invalid` verworfen. Zusätzlich verlangt der Loader eine nicht-leere `visit_end_date` (Pflichtfeld in OMOP CDM v5.4) und lehnt unvollständige Datensätze ab; in der Qualitätsstatistik wird der Zähler `pending_review_records` ausgewiesen.
 
 Die derzeitige Klassifikation verwendet die ORBIS-Fallstatuswerte: `fallstatus = 11` wird auf Visit-Concept 9201 (Inpatient Visit), `fallstatus = 1` auf Visit-Concept 9202 (Outpatient Visit) abgebildet. Als Visit-Type-Concept wird 32817 (EHR) verwendet. Die Konzepte wurden gegen das installierte OMOP Vocabulary geprüft.
 
@@ -62,7 +64,7 @@ Der letzte Live-Prototyp verarbeitete 50 Quelldatensätze: 50 Datensätze wartet
 
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 117 bestandene Tests. Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 152 bestandene Tests (`unittest discover`, ohne databankabhängige Opt-in-Integrationstests). Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 ## Offene Punkte und nächste Schritte
 

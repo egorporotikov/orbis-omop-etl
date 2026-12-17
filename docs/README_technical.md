@@ -152,10 +152,13 @@ the transformer nor the PostgreSQL load path is changed by shadow comparison.
 Identifiers are normalized as signed 32-bit OMOP integers, so leading zeroes
 are treated as padding; the raw `fallid` text is retained in
 `visit_source_value`. Dates and timestamps use the PERSON pipeline's day-first
-parsing convention. A missing end timestamp is left null; invalid dates,
-missing start timestamps, and end timestamps before start are reported as
-invalid. Unavailable concept IDs use 0; unavailable optional references and
-source values are null.
+parsing convention. Because OMOP CDM v5.4 requires `visit_end_date` to be
+non-null, a completed case with a missing end timestamp is classified as
+`pending_review`, reported with the issue `missing visit end datetime`, and
+excluded from loader output; no discharge date is invented or imputed.
+Invalid end timestamps, missing start timestamps, and end timestamps before
+start are reported as invalid. Unavailable concept IDs use 0; unavailable
+optional references and source values are null.
 
 ## Non-invasive ORBIS falltyp decision layer
 
@@ -331,9 +334,12 @@ python run_visit_occurrence_postgres_etl.py `
 ```
 
 The loader rechecks PERSON references and target visit ID availability inside
-the loading transaction. A matching numeric visit ID is treated only as an ID
-conflict, not proof that the source encounters are identical; existing rows are
-never overwritten. Repeating the dry-run after a successful load should report
+the loading transaction. Before any target access, the loader rejects every
+input row with a null `visit_end_date` (OMOP CDM v5.4 requires this field), so
+validator output remains the single gate and incomplete records cannot reach
+the database. A matching numeric visit ID is treated only as an ID conflict,
+not proof that the source encounters are identical; existing rows are never
+overwritten. Repeating the dry-run after a successful load should report
 one existing-ID conflict and no new row. For a database-side check, use a
 parameterized query and confirm the visit count and person join count are each
 one, without selecting or exporting row data:

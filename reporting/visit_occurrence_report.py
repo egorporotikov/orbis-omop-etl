@@ -41,6 +41,7 @@ def summarize_visit_occurrence_quality(
         "included_visits": int(statuses.eq("included").sum()),
         "excluded_visits": int(statuses.eq("excluded").sum()),
         "invalid_visits": int(statuses.eq("invalid").sum()),
+        "pending_review_visits": int(statuses.eq("pending_review").sum()),
         "pending_classification": int(statuses.eq("pending_classification").sum()),
         "missing_start_dates": int(missing_start.sum()),
         "missing_end_dates": int(missing_end.sum()),
@@ -107,10 +108,11 @@ def write_visit_occurrence_quality_report(
             "excluded_records",
             int(
                 fall_records["record_status"]
-                .isin(["excluded", "pending_classification"])
+                .isin(["excluded", "pending_review", "pending_classification"])
                 .sum()
             ),
         ),
+        ("pending_review_records", int(status_counts.get("pending_review", 0))),
         ("pending_classification_records", int(status_counts.get("pending_classification", 0))),
         ("invalid_records", int(status_counts.get("invalid", 0))),
         ("unmatched_records", int(status_counts.get("unmatched", 0))),

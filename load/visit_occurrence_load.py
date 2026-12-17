@@ -108,6 +108,8 @@ def _normalize_visit_dataframe(visits: pd.DataFrame) -> pd.DataFrame:
                 value = _normalize_temporal(value, column, date_only=True)
                 if column == "visit_start_date" and value is None:
                     raise ValueError("VISIT_OCCURRENCE visit_start_date is required")
+                if column == "visit_end_date" and value is None:
+                    raise ValueError("VISIT_OCCURRENCE visit_end_date is required")
             elif column in {"visit_start_datetime", "visit_end_datetime"}:
                 value = _normalize_temporal(value, column, date_only=False)
             elif column in VISIT_STRING_COLUMNS:

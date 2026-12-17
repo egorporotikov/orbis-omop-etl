@@ -127,7 +127,7 @@ def _attach_transformed_parents(
                 validation_status = parent_status_by_id.get(fall_id)
                 if validation_status == "invalid":
                     parent_status = "invalid"
-                elif validation_status == "pending_classification":
+                elif validation_status in {"pending_classification", "pending_review"}:
                     parent_status = "pending"
 
         source_records.append(
