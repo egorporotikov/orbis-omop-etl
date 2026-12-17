@@ -38,6 +38,13 @@ The official [OHDSI OMOP CDM v5.4 specification](https://ohdsi.github.io/CommonD
 
 Catalog descriptions establish labels, not OMOP concepts or visit boundaries. Do not assign concept IDs based on movement codes alone.
 
+The aggregate source-key comparison found complete `dbuid` coverage for
+`fall_aufenthalt.movementtype`; the candidate `movementtypebegin` and
+`movementtypeend` columns had no matches against either key in catalog 12511.
+This supports the observed key correspondence but does not establish an
+authoritative source-field binding. Counts and limitations are in the
+[technical aggregate report](README_technical.md#aggregate-source-to-catalog-key-comparison-2026-12-17).
+
 ## 4. `staytypeid` and catalog 85656
 
 Catalog 85656 contains the following codes and descriptions:

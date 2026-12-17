@@ -54,6 +54,12 @@ These confirmed labels describe case status only. They are not approved `VISIT_O
 
 Catalog descriptions below were verified against `orbis.v_catalog_lang` by `dbuid`. These descriptions establish catalog labels only; they do **not** establish OMOP visit boundaries.
 
+A separate aggregate comparison found that all 5,509,080 non-null
+`fall_status.fallstatus` values (six distinct codes) match catalog 85656 by
+`lid`, with no `dbuid` matches. This is supporting value correspondence only:
+the source-owner-confirmed catalog binding and clinical meaning remain
+**PENDING REVIEW**. See the [technical aggregate report](README_technical.md#aggregate-source-to-catalog-key-comparison-2026-12-17).
+
 | `movementtype` | Catalog key | German description | Evidence limit |
 |---:|---|---|---|
 | 12516 | `ADMISSION` | `Aufnahme`; the long description refers to admission to hospital or a change in case status. | A candidate start event, not an approved visit start. |
@@ -107,7 +113,7 @@ The containment result applies only to intervals that already had both nearby ca
 
 ## 6. Proposed source-to-target mapping matrix
 
-The existing `falltyp = 2` transformation is described in the project [README](../README.md), [transformer](../transform/visit_occurrence_transform.py), and [validator](../validation/visit_occurrence_validation.py). “Existing” below records implementation behavior, not clinical approval.
+The existing `falltyp = 2` transformation is described in the project [technical README](README_technical.md), [transformer](../transform/visit_occurrence_transform.py), and [validator](../validation/visit_occurrence_validation.py). “Existing” below records implementation behavior, not clinical approval.
 
 | OMOP CDM v5.4 target | Current source or candidate rule | Status |
 |---|---|---|
@@ -245,6 +251,6 @@ All alternative date-selection and event-pairing rules are **PENDING REVIEW**.
 
 ## Project evidence
 
-- [Project README](../README.md): current `falltyp = 2` selection, status aggregation, date parsing, and output behavior.
+- [Technical README](README_technical.md): current `falltyp = 2` selection, status aggregation, date parsing, and output behavior.
 - [VISIT_OCCURRENCE transformer](../transform/visit_occurrence_transform.py): current candidate field mappings and status precedence.
 - [VISIT_OCCURRENCE validator](../validation/visit_occurrence_validation.py): current inclusion, exclusion, pending, and date checks.

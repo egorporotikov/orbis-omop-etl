@@ -36,9 +36,9 @@ DEFAULT_CATALOG_CACHE_SIZE = 4096
 @dataclass(frozen=True)
 class OrbisCatalogEntry:
     catalog_id: int
-    dbuid: str
-    lid: str
-    cc: str
+    dbuid: str | None
+    lid: str | None
+    cc: str | None
     shorttext: str | None
     longtext: str | None
     language: str
@@ -115,7 +115,6 @@ class OrbisCatalogRepository:
         "cc",
         "shorttext",
         "longtext",
-        "lang",
     )
 
     def __init__(
@@ -197,9 +196,14 @@ class OrbisCatalogRepository:
                 schema=self.schema,
                 autoload_with=connection,
             )
-            missing_columns = sorted(
-                set(self._SELECTED_COLUMNS) - set(catalog.columns.keys())
+            language_column = next(
+                (name for name in ("lang", "language") if name in catalog.columns),
+                None,
             )
+            required_columns = set(self._SELECTED_COLUMNS)
+            if language_column is None:
+                required_columns.add("lang or language")
+            missing_columns = sorted(required_columns - set(catalog.columns.keys()))
             if missing_columns:
                 raise ValueError(
                     "ORBIS v_catalog_lang is missing required catalog columns: "
@@ -209,20 +213,23 @@ class OrbisCatalogRepository:
                 and_(
                     catalog.c.catalogid == request.catalog_id,
                     cast(catalog.c[request.code_field], String) == request.code,
-                    catalog.c.lang == request.language,
+                    catalog.c[language_column] == request.language,
                 )
                 for request in requests
             ]
             rows = connection.execute(
-                select(*(catalog.c[column] for column in self._SELECTED_COLUMNS))
+                select(
+                    *(catalog.c[column] for column in self._SELECTED_COLUMNS),
+                    catalog.c[language_column].label("lang"),
+                )
                 .where(or_(*conditions))
             ).mappings()
             for row in rows:
                 entry = OrbisCatalogEntry(
                     catalog_id=int(row["catalogid"]),
-                    dbuid=str(row["dbuid"]),
-                    lid=str(row["lid"]),
-                    cc=str(row["cc"]),
+                    dbuid=_optional_catalog_code(row["dbuid"]),
+                    lid=_optional_catalog_code(row["lid"]),
+                    cc=_optional_catalog_code(row["cc"]),
                     shorttext=None if row["shorttext"] is None else str(row["shorttext"]),
                     longtext=None if row["longtext"] is None else str(row["longtext"]),
                     language=str(row["lang"]),
@@ -343,6 +350,16 @@ class OrbisCatalogResolver:
 
         catalog_entry = catalog_entries[0]
         local_code = getattr(catalog_entry, binding.mapping_code_field)
+        if local_code is None:
+            return self._result(
+                MappingStatus.UNMAPPED,
+                source_field,
+                source_code,
+                normalized_language,
+                binding.catalog_id,
+                "catalog_mapping_key_missing",
+                catalog_entry=catalog_entry,
+            )
         local_resolution = self.mapping_registry.resolve(source_field, local_code)
         if local_resolution.status is LocalMappingStatus.NOT_FOUND:
             return self._result(
@@ -570,6 +587,13 @@ def _normalize_code(value: object) -> str:
     if not normalized:
         raise ValueError("catalog code must not be empty")
     return normalized
+
+
+def _optional_catalog_code(value: object) -> str | None:
+    if value is None or pd.isna(value):
+        return None
+    normalized = str(value).strip()
+    return normalized or None
 
 
 def _normalize_language(value: str) -> str:

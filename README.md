@@ -1,697 +1,239 @@
-# ORBIS OMOP ETL
+ORBIS to OMOP CDM v5.4 ETL
+Projektübersicht
+Dieses Projekt entwickelt eine modulare ETL-Pipeline (Extract, Transform, Load) zur Übertragung klinischer Daten aus dem Krankenhausinformationssystem ORBIS in das OMOP Common Data Model (CDM) Version 5.4.
 
-ETL pipeline for mapping ORBIS data to OMOP CDM.
+Ziel ist die standardisierte, nachvollziehbare und wiederverwendbare Transformation klinischer Daten für Forschungs- und Analysezwecke.
 
-## PERSON CSV transformation
+Die Entwicklung erfolgt im Rahmen eines Praxissemesters.
 
-The CSV-only PERSON workflow reads `persnr`, `gebdat`, `geschlecht` and, when
-present, `sex`, plus optional `storno_datum` with pandas. It writes all 18
-OMOP PERSON columns for `dev_omop.person` to a CSV; it does not connect to or
-modify PostgreSQL. `storno_datum` is used only for cancellation handling and
-is never included in the PERSON output. `persnr` is normalized to a signed
-32-bit integer for `person_id` and retained in its original text form as
-`person_source_value`; a batch containing leading-zero variants of the same
-identifier is rejected as a duplicate.
+Architektur
+Die ETL-Architektur besteht aus drei unabhängigen Pipelines und einer gemeinsamen Mapping-Infrastruktur.
 
-Run it from the repository root:
+ORBIS PostgreSQL | v Extract | v Transform | +-- ORBIS Catalog Resolver +-- LocalMappingRegistry +-- OHDSI Vocabulary Engine | v Data Quality Validation | v OMOP CDM v5.4 | +-- PERSON +-- VISIT_OCCURRENCE +-- VISIT_DETAIL
 
-```powershell
-python run_person_csv_etl.py `
-  --input-csv data\patients.csv `
-  --output-csv output\person.csv `
-  --quality-report-csv output\person_quality_report.csv
-```
+ETL-Pipelines
+PERSON
+Transformation von ORBIS-Patientendaten in die OMOP-Tabelle PERSON.
 
-Reviewed gender mappings are centralized in
-`mappings/person_gender_mapping.json` and resolved by exact source field and
-code through the shared local vocabulary registry. Both
-`ORBIS.natperson.geschlecht` and `ORBIS.natperson.sex` map `M` to concept 8507
-(MALE) and `W` to concept 8532 (FEMALE); `U`, `D`, and `X` are explicitly
-unmapped and produce concept ID 0. Other unrecognized values also produce 0
-and are counted in the aggregate quality summary. For integer
-`natperson.sex`, verified ORBIS catalog 13060 codes are:
+Implementierte Funktionen:
 
-| Source code | Catalog label | PERSON `gender_concept_id` |
-|---:|---|---:|
-| 13061 | FEMALE | 8532 |
-| 13062 | MALE | 8507 |
-| 13063 | UNKNOWN | 0 |
-| 157275 | OTHER | 0 |
-| 334501 | UNDEFINED | 0 |
-| 420580 | DIVERSE | 0 |
+PostgreSQL-Extraktion
+Transformation aller 18 OMOP-Spalten
+Gender Mapping
+Vocabulary Validation
+Data Quality Reporting
+Batch Processing
+Idempotent Loading
+Status: Erfolgreicher End-to-End-Einzeltest mit echten ORBIS-Daten.
 
-`gender_source_value` preserves the selected original value. `sex` is used as
-fallback when `geschlecht` is null, empty, or whitespace-only. If both fields
-contain known values that resolve to different outcomes, the row is reported
-as a gender-field conflict and is not written.
+VISIT_OCCURRENCE
+Transformation von ORBIS-Fällen in die OMOP-Tabelle VISIT_OCCURRENCE.
 
-The PostgreSQL PERSON runner validates the configured target IDs against
-`dev_omop.concept` through the shared read-only vocabulary lookup, requiring
-the configured name, `domain_id = Gender`, `standard_concept = S`, and a null
-`invalid_reason`. The CSV-only workflow remains database-free and uses the
-same reviewed configuration. The existing explicit CLI override remains
-available for compatibility; pass a JSON object such as
-`--gender-mapping-json config\gender_mapping.json`:
+Implementierte Funktionen:
 
-```json
-{
-  "M": 8507,
-  "W": 8532,
-  "F": 8532
-}
-```
+PostgreSQL-Extraktion
+Transformation aller 17 OMOP-Spalten
+Stationäre und ambulante Klassifikation
+Validierung der PERSON-Referenzen
+PostgreSQL Loading
+Duplikaterkennung
+Status: Erfolgreicher End-to-End-Einzeltest.
 
-Birth dates are parsed day-first (for example, `31.12.1980`). Missing,
-unparseable, pre-1900 (configurable with `--earliest-birth-date`), and
-future-of-today birth dates are excluded from the PERSON output and recorded
-with their source columns and `quality_issues` in the quality report. Missing
-birth dates are never imputed. Rows with missing or duplicate `persnr` values
-are also reported; every row in a duplicate identifier group is rejected.
+Die zentrale Mapping-Integration befindet sich noch in der Validierungsphase.
 
-Rows with a nonblank `storno_datum` are detected as cancelled. They are kept
-by default and listed in the quality report. Pass `--exclude-cancelled` to
-exclude them, or `--no-report-cancelled` to omit otherwise-valid cancelled
-rows from the report. The report starts with summary rows (`dq_report_section`
-`summary`) containing source, cancellation, invalid, written-row, and gender
-mapping outcome counts; detailed records use `dq_report_section` `record`.
-Gender summary metrics contain counts only, not source codes. No values are
-invented for PERSON attributes absent from the source: the output retains the
-18-column OMOP shape, using nulls for unavailable values and concept ID 0 for
-unknown or unmapped source concepts.
+VISIT_DETAIL
+Transformation von ORBIS-Aufenthaltsintervallen in die OMOP-Tabelle VISIT_DETAIL.
 
-Run the unit tests with:
+Implementierte Funktionen:
 
-```powershell
+Experimentelle PostgreSQL-Extraktion
+Transformation aller 19 OMOP-Spalten
+Parent VISIT Validation
+PERSON-Referenzprüfung
+Zeitliche Intervallvalidierung
+Data Quality Reporting
+Status: Experimenteller Prototyp implementiert.
+
+Das klinische Concept Mapping und der PostgreSQL Loader stehen noch aus.
+
+Shared Mapping Engine
+Das Projekt verwendet eine gemeinsame Terminologie-Infrastruktur zur Verarbeitung von ORBIS-Katalogen und OMOP Concepts.
+
+Komponenten:
+
+ORBIS Catalog Resolver
+LocalMappingRegistry
+ConceptLookup
+VocabularyRepository
+ConceptMapper
+Unterstützte Funktionen:
+
+ORBIS-Katalogauflösung
+OMOP Concept Lookup
+Standard Concept Validation
+Maps-to-Beziehungen
+Erkennung mehrdeutiger Mappings
+Batch Lookup und Caching
+Mapping-Provenienz und Freigabestatus
+Unbestätigte klinische Mappings werden nicht automatisch freigegeben.
+
+Qualitätssicherung
+Die Pipelines verwenden:
+
+Synthetische Unit Tests
+Data Quality Checks
+Vocabulary Validation
+Referenzintegritätsprüfungen
+Dry-run-Modus
+Idempotente Ladeverfahren
+Letzter dokumentierter Teststand:
+
+134 Tests erfolgreich bestanden.
+
+Vollständige produktive Integrationstests stehen noch aus.
+
+Technologien
+Python
+PostgreSQL
+SQLAlchemy
+psycopg
+pandas
+OHDSI Standardized Vocabularies
+OMOP CDM v5.4
+Git
+Installation und Tests
+Abhängigkeiten installieren:
+
+python -m pip install -r requirements-dev.txt
+Unit Tests ausführen:
+
 python -m unittest discover -s tests -v
-```
-
-## VISIT_OCCURRENCE CSV transformation
-
-The CSV-only VISIT_OCCURRENCE workflow reads a `fall` export containing
-`fallid`, `persnr`, `aufndat`, `entldat`, and `falltyp`, plus a `fall_status`
-export containing `fallid` and `fallstatusid`. It writes the standard
-17-column OMOP CDM v5.4 VISIT_OCCURRENCE shape and a detailed quality report.
-It does not connect to or modify a database.
-
-Run it from the repository root:
-
-```powershell
-python run_visit_occurrence_csv_etl.py `
-  --fall-csv data\fall.csv `
-  --fall-status-csv data\fall_status.csv `
-  --output-csv output\visit_occurrence.csv `
-  --quality-report-csv output\visit_occurrence_quality_report.csv
-```
-
-Only completed cases (`falltyp = 2`) are considered. Status rows are aggregated
-by normalized `fallid`: status 11 takes precedence and maps to visit concept
-9201; otherwise status 1 maps to 9202. Other status combinations, including a
-completed case with no matching status rows, are excluded as pending
-classification. Status rows with no matching fall are reported as unmatched.
-Repeated `fallid` values in the fall export are rejected as invalid, while
-repeated status rows do not create additional visits.
-
-Centralized VISIT mapping candidates are recorded in
-[`mappings/visit_occurrence_mapping.json`](./mappings/visit_occurrence_mapping.json).
-They preserve the existing 1 to 9202 and 11 to 9201 classification, including
-inpatient precedence when both statuses are present, but both mappings remain
-`pending` and do not drive transformation. The configured source is
-`ORBIS.fall_status.fallstatus`; the PostgreSQL extractor aliases that source
-column as `fallstatusid` internally. Catalog 85656 is a candidate only: the
-correct `v_catalog_lang` key field (`dbuid`, `lid`, or `cc`) has not been
-confirmed, so the shared catalog resolver is deliberately configured to return
-`PENDING_REVIEW` without querying by an assumed key.
-
-`shared.visit_occurrence_mapping.validate_visit_target_concepts` reuses the
-shared `ConceptLookup` to check concepts 9201 (Inpatient Visit), 9202
-(Outpatient Visit), and 32817 (EHR) for existence, name, vocabulary, domain,
-standard status, invalid reason, validity dates, and installed vocabulary
-version. The configuration records versions as `UNVERIFIED`; a live installed
-version was not available for this review. A failed or unverified check must
-remain unresolved. Mapping approval requires source-owner confirmation of the
-catalog binding, vocabulary-version verification, and clinical approval; no
-mapping is represented as clinically approved.
-
-The non-invasive `compare_visit_mapping_shadow` function accepts synthetic or
-in-memory transformed candidates and returns aggregate matching, differing,
-and unresolved counts only. Its synthetic fixture comparison produced 2
-matching, 1 differing, and 2 unresolved records for resolved, unknown, and
-missing statuses. Separate synthetic cases cover ambiguous, unapproved, invalid,
-and vocabulary-version-mismatch resolutions. With the shipped pending configuration,
-the five-record fixture produced 0 matching, 0 differing, and 5 unresolved
-(three pending catalog bindings, one unknown status, and one missing status).
-These are synthetic test results, not production-data measurements. Neither
-the transformer nor the PostgreSQL load path is changed by shadow comparison.
-
-Identifiers are normalized as signed 32-bit OMOP integers, so leading zeroes
-are treated as padding; the raw `fallid` text is retained in
-`visit_source_value`. Dates and timestamps use the PERSON pipeline's day-first
-parsing convention. A missing end timestamp is left null; invalid dates,
-missing start timestamps, and end timestamps before start are reported as
-invalid. Unavailable concept IDs use 0; unavailable optional references and
-source values are null.
-
-## Non-invasive ORBIS falltyp decision layer
-
-The configurable rules in [config/falltyp_rules.yaml](./config/falltyp_rules.yaml)
-are evaluated separately from the VISIT_OCCURRENCE ETL. The evaluator records
-the source system, rule version, decision status, action, reason, and approval
-metadata. The current rules are `PROPOSED` and `PENDING_REVIEW`; reviewer and
-review date are unset. The rule evaluator does not change extraction,
-transformation, validation, or loading.
-
-The policy decisions are `DEFER` for planned/current cases, `INCLUDE` for
-discharged cases, `EXCLUDE` for cancelled cases, `PENDING_REVIEW` for historical
-imports and unknown/missing values, and `OUT_OF_SCOPE` for code 7
-(`Abrechnungsfall`, not observed in the verified lookup). The code 5
-`INCLUDE_IF_VALID` value is only a future proposal, not an active action.
-`INCLUDE` for code 2 still requires the existing VISIT_OCCURRENCE validation
-checks; it does not bypass them. Aggregate reporting groups counts by falltyp
-and action and contains no patient-level fields.
-
-Example API use with synthetic values:
-
-```python
-from reporting.falltyp_rule_report import summarize_falltyp_decisions
-from shared.falltyp_rules import create_falltyp_rule_evaluator
-
-evaluator = create_falltyp_rule_evaluator()
-decisions = evaluator.evaluate_many([0, 1, 2, 3, 5, 7, 42, None])
-metrics, by_falltyp = summarize_falltyp_decisions(decisions)
-```
-
-The rules are not currently connected to the PostgreSQL runner. Evaluate them
-with synthetic inputs during development; do not use them to change visit
-selection until clinical/source approval and a separately reviewed
-integration.
-
-## Shared ORBIS catalog and vocabulary resolution
-
-`shared.vocabulary.OrbisCatalogResolver` extends the existing shared vocabulary
-services; it does not introduce a second mapping engine. It uses
-`OrbisCatalogRepository` for exact localized lookups from
-`orbis.v_catalog_lang`, `LocalMappingRegistry` for reviewed local mappings,
-and the existing `VocabularyRepository` / `ConceptLookup` for target concept
-resolution. Catalog results include `catalog_id`, `dbuid`, `lid`, `cc`,
-`shorttext`, `longtext`, and language. The read view is used for language-aware
-catalog text; `catalogdef` and `catalogtext` remain the underlying ORBIS catalog
-definition and text sources.
-
-The supported catalog identifiers are 13060 (PERSON sex), 85656 (VISIT status),
-and 12511 (movement types). A catalog identifier alone does not establish that
-a particular ORBIS field uses that catalog. Each `CatalogFieldBinding` must
-explicitly state the source field, catalog ID, source input key (`dbuid`, `lid`,
-or `cc`), and the catalog key used to look up the reviewed local mapping.
-Bindings default to `pending`; a binding is applied only when it is marked
-`verified` with provenance. This prevents a source value from being assumed to
-be a `dbuid` and prevents catalog labels or text similarity from creating
-mappings.
-
-Local mapping entries continue to use the existing registry schema and can add
-`source_catalog_id`. For catalog resolution, the mapping's `source_system` must
-be the exact field-specific source name, its `source_code` must match the
-configured catalog mapping key, and its `source_catalog_id` must match the
-verified binding. Only registry entries explicitly approved with reviewer,
-review date, and provenance proceed to target resolution. Pending mappings
-return `PENDING_REVIEW`; they are never auto-approved.
-
-The resolver returns structured `MAPPED`, `UNMAPPED`, `AMBIGUOUS`, `INVALID`,
-or `PENDING_REVIEW` results. A mapped target is resolved only by exact concept
-ID or exact vocabulary/code through the existing repository. The target must
-exist, be standard, have no invalid reason, satisfy the configured domain and
-validity dates, and match the installed vocabulary version recorded on the
-mapping. Batch resolution uses bounded SQL chunks and a size-limited catalog
-cache. Source values, catalog labels, and mapping provenance remain available
-in the result for controlled application use; do not log or export patient-level
-rows. All catalog and vocabulary access is read-only.
-
-### Mapping questions pending confirmation
-
-- Confirm the source-field binding and code interpretation for each use of catalog 13060, including the distinction between `natperson.sex` and `natperson.geschlecht`.
-- Confirm whether `ORBIS.fall_status.fallstatus` uses catalog 85656, and which of `dbuid`, `lid`, or `cc` is the input and mapping key. Do not equate the source value with `dbuid` without source/catalog evidence.
-- Confirm the movement field bound to catalog 12511 and whether its source values correspond to `dbuid`, `lid`, or `cc`.
-- Confirm ORBIS language codes and pin the approved OMOP vocabulary version in each local mapping.
-- Add reviewed local mappings only after source semantics, target domain, and clinical meaning are approved. No source-to-target mapping is inferred from catalog descriptions alone.
-
-## Direct PostgreSQL extraction
-
-The PostgreSQL PERSON and VISIT_OCCURRENCE runners are independent and reuse
-the shared `.env` settings and `postgresql+psycopg` engine. Their normal
-extraction paths are read-only, fetch results in batches, and default to a
-50-row source limit (`--batch-size` defaults to 1000). Extracted, transformed,
-and quality-report data stays in memory; runners log aggregate counts only and
-do not write row-level reports to local files. The controlled VISIT_OCCURRENCE
-write path requires explicit authorization and is documented below. PostgreSQL
-errors are logged by exception type only, not with query parameters or row
-values.
-
-Run either pipeline from the repository root:
-
-```powershell
-python run_person_postgres_etl.py --batch-size 500 --row-limit 50
-python run_person_postgres_etl.py --end-to-end-dry-run --batch-size 500 --row-limit 50
-python run_visit_occurrence_postgres_etl.py --batch-size 500 --row-limit 50
-```
-
-The PERSON PostgreSQL runner now performs a read-only end-to-end dry-run by
-default. For the initial controlled load, specify one source `person_id` and
-`--row-limit 1`; execution additionally requires both explicit opt-in flags and
-the `missing-in-omop` selection mode:
-
-```powershell
-python run_person_postgres_etl.py `
-  --selection-mode missing-in-omop `
-  --person-id <PERSON_ID> `
-  --row-limit 1
-```
-
-Review the aggregate result before authorizing a write. Proceed only when the
-dry-run reports one source row, one valid row, zero rejected rows, zero
-existing-ID conflicts, and one new row ready. The controlled execute command
-is:
-
-```powershell
-python run_person_postgres_etl.py `
-  --selection-mode missing-in-omop `
-  --person-id <PERSON_ID> `
-  --row-limit 1 `
-  --execute `
-  --authorize-single-patient-load
-```
-
-The runner rejects execution without authorization, without one explicit ID,
-with any selection mode other than `missing-in-omop`, or with a row limit other
-than 1. It refuses to write unless exactly one valid, non-cancelled source row
-survives the existing transform and validator. No row-level reports are
-written. After execution, repeat the dry-run command: the selected patient
-should no longer appear in `missing-in-omop`. As a database-side check, run a
-parameterized `COUNT(*)` for that ID against the configured target PERSON table
-and confirm the count is exactly one; do not select or export the row itself.
-The DataFrame loader rechecks target IDs inside its transaction, skips existing
-IDs without updating them, and rolls back the transaction if an insert fails.
-
-The VISIT_OCCURRENCE PostgreSQL runner defaults to completed-case selection:
-`--selection-mode completed` applies `falltyp = 2` before ordering and applying
-the row limit. Use `--selection-mode all` to retain the previous unfiltered
-source selection; the existing validator will continue to classify non-2
-values as excluded. The normal extraction command remains read-only. For a
-target-aware check of one completed source fall, specify `--visit-id` and a row
-limit of 1:
-
-```powershell
-python run_visit_occurrence_postgres_etl.py `
-  --selection-mode completed `
-  --visit-id <VISIT_ID> `
-  --row-limit 1 `
-  --end-to-end-dry-run
-```
-
-Proceed only when the aggregate result reports one source fall, one valid visit,
-zero rejected falls, and zero existing-ID conflicts. The dry-run also checks
-that `person_id` exists in the configured target PERSON table and that the
-visit and type concepts are currently valid in the installed Vocabulary. It
-validates the exact 17-column target contract, required values, dates, and
-signed 32-bit integer ranges.
-
-The controlled execute command is:
-
-```powershell
-python run_visit_occurrence_postgres_etl.py `
-  --selection-mode completed `
-  --visit-id <VISIT_ID> `
-  --row-limit 1 `
-  --execute `
-  --authorize-single-visit-load
-```
-
-The loader rechecks PERSON references and target visit ID availability inside
-the loading transaction. A matching numeric visit ID is treated only as an ID
-conflict, not proof that the source encounters are identical; existing rows are
-never overwritten. Repeating the dry-run after a successful load should report
-one existing-ID conflict and no new row. For a database-side check, use a
-parameterized query and confirm the visit count and person join count are each
-one, without selecting or exporting row data:
-
-```sql
-SELECT COUNT(*)
-FROM dev_omop.visit_occurrence
-WHERE visit_occurrence_id = :visit_id;
-
-SELECT COUNT(*)
-FROM dev_omop.visit_occurrence AS visit
-JOIN dev_omop.person AS person ON person.person_id = visit.person_id
-WHERE visit.visit_occurrence_id = :visit_id;
-```
-
-The ORBIS source tables are never modified, and no patient-level CSV is written.
-
-PERSON extraction selects only `patient.persnr` joined to
-`natperson.persnr`, `natperson.gebdat`, `natperson.geschlecht`,
-`natperson.sex`, and `natperson.storno_datum`. VISIT_OCCURRENCE extraction
-selects `fallid`, `persnr`, `aufndat`, `entldat`, and `falltyp` from `fall`.
-The row limit applies to joined PERSON rows and to fall rows respectively.
-For selected falls, all matching status rows are fetched so classification
-does not lose statuses at the limit boundary. The database column
-`fall_status.fallstatus` is passed to the existing visit transformer under
-its expected input name `fallstatusid`; the CSV workflow continues to read
-its existing `fallstatusid` export column.
-
-PERSON PostgreSQL extraction accepts `--selection-mode all` (the unchanged
-default) or `--selection-mode missing-in-omop`. The latter selects rows joined
-through `patient.persnr = natperson.persnr` only when the PERSON ID is absent
-from the configured target `person` table, `storno_datum IS NULL`, and the
-birth date passes the existing 1900-through-today validity range. These
-filters, `ORDER BY persnr`, and `LIMIT` are applied in SQL before extraction.
-Use `--end-to-end-dry-run` to pass those candidates through the existing
-transformer, validator, and read-only DataFrame-loader checks; for example:
-
-```powershell
-python run_person_postgres_etl.py `
-  --selection-mode missing-in-omop `
-  --end-to-end-dry-run `
-  --row-limit 1
-```
-
-The mode only selects and validates candidates; it does not implement or
-perform inserts. Existing numeric ID matches remain conflicts rather than
-proof that records identify the same person.
-
-The Python functions `run_person_postgres_etl` and
-`run_visit_occurrence_postgres_etl` return transformed rows and quality
-records as DataFrames for in-memory use. The CLI intentionally does not save
-those DataFrames. Existing CSV commands and their output behavior are
-unchanged.
-
-Use `--end-to-end-dry-run` to pass the valid PERSON DataFrame to the existing
-DataFrame loader after extraction, transformation, and validation. This mode
-rejects row limits above 50, performs the loader's 18-column contract and
-existing-ID checks, and explicitly uses `execute=False`. It does not write
-rows or a load report, and keeps its temporary identifier index in memory.
-Existing numeric target IDs are reported as ID conflicts and skipped; matching
-numbers are not evidence that the source and target rows represent the same
-patient. The output contains aggregate counts only.
-
-The PERSON PostgreSQL runner logs aggregate DQ metrics only, including source,
-valid, rejected, and total quality-record counts; valid records with warnings;
-and counts for invalid or duplicate identifiers, missing or invalid birth
-dates, unknown gender, cancellations, gender conflicts, and other issues.
-`missing gebdat` and its dependent `year_of_birth must not be null` check are
-grouped as one `missing_birth_date_records` root cause without changing either
-validation check. Cancellation markers are counted separately from warning
-records, so cancelled rows that are also rejected are not counted as valid
-warning records. Each record is counted once in record totals, even when it
-has multiple quality issues. No patient identifiers or row-level values are
-logged or exported.
-
-The VISIT_OCCURRENCE PostgreSQL runner also logs aggregate DQ metrics and
-counts grouped by `record_type`, `record_status`, and `quality_issues`. Metrics
-include included, excluded, invalid, and pending visits; missing start/end
-dates; unsupported `falltyp` values; and missing classification statuses.
-Only aggregate counts and issue categories are logged—never source identifiers,
-dates, or row-level records. Missing end dates are counted for diagnostics but
-remain allowed by the existing validator. The CSV quality report retains its
-existing summary-plus-detail structure.
-
-## Cross-table and vocabulary validation
-
-Run the aggregate-only cross-table validation from the repository root:
-
-```powershell
-python run_cross_table_validation.py `
-  --batch-size 500 `
-  --row-limit 50 `
-  --selection-mode completed
-```
-
-The validator selects VISIT_OCCURRENCE rows first, then extracts PERSON rows
-for the distinct person IDs in the valid visit output. It does not compare
-independently limited PERSON and VISIT samples. The PERSON cohort lookup is
-batched and has no separate row limit, so every selected visit reference is
-checked against its corresponding transformed PERSON dataset. Both source
-extraction and `dev_omop.concept` inspection use read-only transactions.
-
-The vocabulary check verifies these expected `concept_name` and `domain_id`
-pairs, requires `standard_concept = 'S'`, and requires `invalid_reason` to be
-null:
-
-| concept_id | concept_name | domain_id |
-|---:|---|---|
-| 8507 | MALE | Gender |
-| 8532 | FEMALE | Gender |
-| 9201 | Inpatient Visit | Visit |
-| 9202 | Outpatient Visit | Visit |
-| 32817 | EHR | Type Concept |
-
-The runner reports aggregate counts for visit quality, PERSON cohort and
-referential checks, and vocabulary metadata mismatches. It does not print
-concept row values, patient identifiers, or patient records, and it does not
-write files or change concept mappings.
-
-## Shared OHDSI vocabulary engine
-
-The reusable read-only service is under `shared/vocabulary/`; it is separate
-from PERSON and VISIT_OCCURRENCE transformations and can be used by future
-table-specific pipelines. It reuses `load_settings()` and
-`create_database_engine()`, and each database operation uses the shared
-read-only transaction helper. Schema inspection and lookups query only
-`dev_omop` vocabulary tables, never source patient tables.
-
-Discover installed vocabulary versions, concept counts, relationship types,
-table columns, and indexes:
-
-```powershell
-python run_vocabulary_discovery.py
-```
-
-Check the metadata currently stored for concept IDs 8507, 8532, 9201, 9202,
-and 32817, and test a currently valid ICD10GM `Maps to` source concept when
-one exists:
-
-```powershell
-python run_vocabulary_validation.py
-```
-
-No expected vocabulary or mapping is inferred from a table's presence. The
-discovery output shows zero-count vocabularies as unpopulated, along with the
-installed version value (or `unspecified`). The live validation command prints
-only vocabulary metadata, mapping status, and target concept metadata.
-
-The Python API supports exact concept lookup by `concept_id` or by the exact
-`(vocabulary_id, concept_code)` pair; batched code/ID lookup; vocabulary
-discovery; and standard concept resolution through valid
-`concept_relationship.relationship_id = 'Maps to'` rows. The resolver checks
-source and target concept validity dates and `invalid_reason`, relationship
-validity, `standard_concept = 'S'`, and an optional target domain. It returns
-all eligible targets. Multiple eligible source or target concepts produce an
-`ambiguous` result and are never reduced to an arbitrary choice.
-
-Example:
-
-```python
-from config.database import create_database_engine
-from config.settings import load_settings
-from shared.vocabulary import ConceptLookup, ConceptMapper, VocabularyRepository
-
-settings = load_settings()
-engine = create_database_engine(settings)
-repository = VocabularyRepository(
-    engine,
-    schema=settings.target_schema,
-    batch_size=500,
-)
-lookup = ConceptLookup(repository, cache_enabled=True, cache_size=10000)
-mapper = ConceptMapper(repository, lookup)
-result = mapper.resolve(
-    vocabulary_id="ICD10GM",
-    concept_code="E11.9",
-    target_domain="Condition",
-)
-```
-
-The example shows API shape only; it does not assert that the code exists in
-the installed vocabulary or that it has a mapping. `result.status` is
-`mapped`, `unmapped`, `ambiguous`, or `invalid`; `result.candidates` retains
-target concept IDs, target domains, and validation issues. The mapper does not
-assume a target vocabulary. A target is eligible only when it is a valid
-standard concept and satisfies the requested domain, if one was supplied.
-Concept lookup uses parameterized SQL, configurable bounded batches, and a
-bounded in-memory LRU cache; it never loads complete vocabulary tables into
-pandas or downloads vocabulary files.
-
-### Reviewed local ORBIS mappings
-
-Local source interpretation is separate from standard vocabulary resolution.
-`LocalMappingRegistry.from_json(path)` loads an explicitly supplied reviewed
-mapping file and resolves exact `(source_system, source_code)` pairs only.
-Each entry must record its approval status, provenance, and vocabulary
-version. An approved entry also requires reviewer and ISO-format review time.
-The target must be an existing concept ID or an exact target vocabulary/code
-pair; the registry itself does not invent or automatically apply the mapping.
-Unapproved entries are flagged. Multiple entries for the same local code are
-ambiguous even if one is approved.
-
-Use placeholders until a mapping has been reviewed; this example is not an
-ORBIS clinical mapping:
-
-```json
-{
-  "mappings": [
-    {
-      "source_system": "ORBIS",
-      "source_code": "<reviewed-local-code>",
-      "target_vocabulary_id": "<target-vocabulary-id>",
-      "target_concept_code": "<reviewed-target-code>",
-      "approval_status": "pending",
-      "provenance": "<review-ticket-or-source>",
-      "vocabulary_version": "<installed-vocabulary-version>"
-    }
-  ]
-}
-```
-
-Reviewers should verify a local target against the installed vocabulary and
-then use the standard resolver where appropriate. Only a unique approved local
-entry is exposed as eligible by the registry; ambiguous and unapproved entries
-must not be applied. `summarize_mapping_quality()` returns aggregate counts
-for processed codes, mapped/unmapped/ambiguous/invalid outcomes, wrong-domain
-candidates, and unapproved local mappings. It returns no source codes or
-patient-level data.
-
-PERSON gender mappings use that same exact local registry, with field-specific
-source identities for `geschlecht` and `sex`. Approved target concepts are
-checked by `ConceptLookup`; an invalid or missing target prevents the
-PostgreSQL PERSON run from continuing. The configured `sex` field currently
-has no approved numeric mappings because its catalog association has not been
-verified. No text-similarity matching or arbitrary concept selection is used.
-
-Synthetic vocabulary tests run with the existing test command:
-
-```powershell
-python -m unittest discover -s tests -v
-```
-
-## PERSON PostgreSQL load
-
-The loader reads database credentials from the project `.env` using the
-existing SQLAlchemy 2.x `postgresql+psycopg` configuration. Ensure `.env`
-defines `DB_HOST`, `DB_USER`, and `DB_PASSWORD`; `DB_PORT`, `DB_NAME`, and
-`TARGET_SCHEMA` are configurable as shown in `.env.example`.
-
-The default command performs read-only validation and writes a CSV report; it
-does not insert rows:
-
-```powershell
-python run_person_load.py `
-  --input-csv data\output\person.csv `
-  --report-csv data\output\person_load_validation_report.csv `
-  --batch-size 1000
-```
-
-Only add `--execute` when ready to insert:
-
-```powershell
-python run_person_load.py --execute
-```
-
-The loader validates the exact 18-column PERSON contract, required non-null
-fields, and signed 32-bit integer values. It normalizes `person_id` before
-duplicate checks, reports invalid input rows and IDs already present in the
-target, and does not insert those rows. `--batch-size` controls bounded CSV
-reading, validation, existing-ID checks, and inserts. PERSON IDs are indexed
-on disk during the run so duplicate detection does not retain the full input
-in memory. Re-running an executed file skips existing IDs and never updates
-their records. The DataFrame API has the same dry-run default and idempotent
-behavior; pass `execute=True` explicitly to write. A DataFrame caller still
-owns the memory needed to construct its input frame; use the CSV loader for
-chunked reading of large exports.
-
-All inserts in an execution run use one transaction with SQLAlchemy parameter
-binding. A failed batch rolls the entire transaction back. The result exposes
-aggregate input, valid, existing, loaded, and invalid counts, while the
-optional CSV report retains per-record validation statuses. The loader never
-creates, drops, or truncates tables. Unit tests use only synthetic records and
-an isolated in-memory SQLite fixture.
-
-Run all unit tests with:
-
-```powershell
-python -m unittest discover -s tests -v
-```
-
-### PostgreSQL integration tests
-
-The pytest integration suite is opt-in. It skips unless both
-`PERSON_LOADER_POSTGRES_INTEGRATION=1` and
-`PERSON_LOADER_TEST_DATABASE_URL` are set. Use a disposable PostgreSQL test
-database and a role allowed to create and drop schemas. Do not point the test
-URL at production.
-
-Install the development dependencies and configure the test connection in
-your shell (do not commit credentials):
+Dokumentation
+Ausführliche technische Informationen:
+
+Technische Dokumentation
+VISIT Mapping Specification
+Aktueller Entwicklungsstand
+ PERSON Pipeline implementiert
+ PERSON Single-Record Load getestet
+ VISIT_OCCURRENCE Pipeline implementiert
+ VISIT_OCCURRENCE Single-Record Load getestet
+ Shared Vocabulary Engine implementiert
+ ORBIS Catalog Resolver implementiert
+ VISIT_DETAIL Prototyp implementiert
+ Automatische Katalogbindung abschließend validieren
+ VISIT Mapping fachlich freigeben
+ VISIT_DETAIL Concept Mapping abschließen
+ VISIT_DETAIL PostgreSQL Loader implementieren
+ Vollständige Integrationstests durchführen
+Datenschutz
+Das Repository enthält keine echten Patientendaten, Zugangsdaten oder produktiven Datenbankexporte.
+
+# ORBIS → OMOP CDM v5.4
+
+Dieses Projekt entwickelt ETL-Pipelines zur kontrollierten Überführung von
+ORBIS-Daten in das OMOP Common Data Model (CDM) Version 5.4. Ziel sind
+nachvollziehbare, prüfbare und schrittweise erweiterbare Datenflüsse mit
+expliziter Datenqualitätsprüfung und ohne automatische Annahmen bei
+ungeklärten klinischen Zuordnungen.
+
+## Projektziele und Architektur
+
+PERSON, VISIT_OCCURRENCE und VISIT_DETAIL sind getrennte, tabellenspezifische
+Pipelines. Sie folgen jeweils eigenen Extraktions-, Transformations-,
+Validierungs- und Ladeabläufen. Gemeinsame Infrastruktur – insbesondere
+Datenbankzugriff, Vocabulary-Auflösung und Datenqualitätsauswertung – wird
+wiederverwendet, ohne die fachlichen Pipelines zusammenzuführen.
+
+## PERSON
+
+Die PERSON-Pipeline extrahiert und transformiert ORBIS-Personendaten in das
+18-spaltige OMOP-Zielformat. Sie umfasst unter anderem Geschlechtszuordnung,
+Geburtsdatums- und ID-Prüfungen sowie Datenqualitätsberichte. CSV-Verarbeitung
+ist datenbankfrei; für die PostgreSQL-Verarbeitung sind getrennte
+Dry-Run- und kontrollierte Ladepfade vorhanden.
+
+## VISIT_OCCURRENCE
+
+Die Pipeline verarbeitet abgeschlossene ORBIS-Fälle (`falltyp = 2`) in das
+17-spaltige OMOP-Zielformat. Sie aggregiert Statuswerte je Fall, prüft
+Referenzen und Datenqualität und lässt nicht klassifizierbare Fälle offen,
+statt eine Zuordnung zu erfinden. Die technische Statusklassifikation ist
+implementiert; ihre fachliche Freigabe und Quellenbindung sind davon getrennt
+zu beurteilen.
+
+## VISIT_DETAIL
+
+VISIT_DETAIL befindet sich im experimentellen Prototypstadium. Extraktion,
+Transformation und Prüfungen zu übergeordneten Visits und Personen sind
+vorhanden; die Ausgabe bildet 19 OMOP-Spalten ab. Klinische Konzeptfreigaben
+stehen aus, und ein VISIT_DETAIL-PostgreSQL-Loader ist nicht implementiert.
+
+## Gemeinsame ORBIS/OMOP Mapping Engine
+
+Gemeinsame Services lösen ORBIS-Katalogwerte und OMOP-Konzepte über
+feldspezifische, explizit geprüfte Zuordnungen auf. Die Auflösung nutzt
+exakte Schlüssel und validiert Zielkonzepte gegen das installierte Vocabulary.
+Mehrdeutige, ungültige oder noch nicht freigegebene Zuordnungen bleiben
+entsprechend markiert; Katalogtexte allein erzeugen keine klinischen Mappings.
+Datenbankabfragen für Kataloge und Vocabulary sind lesend.
+
+## Entwicklungs- und Verifikationsstand
+
+Der folgende Stand ist im Fortschrittsbericht vom **15.12.2026** dokumentiert;
+er wurde bei dieser README-Änderung nicht erneut gegen PostgreSQL geprüft:
+
+- **Implementiert:** PERSON und VISIT_OCCURRENCE sind bis zu Transformation,
+  Validierung und kontrolliertem Laden umgesetzt. VISIT_DETAIL ist ein
+  Prototyp ohne Loader.
+- **Synthetische Tests:** Die dokumentierte letzte Unit-Test-Baseline umfasst
+  117 bestandene Tests. Dokumentierte Mapping-Shadow-Ergebnisse stammen aus
+  synthetischen Fixtures und sind keine Messungen an Produktionsdaten.
+- **Reale PostgreSQL-Einzelbeladungen:** Der Fortschrittsbericht dokumentiert
+  je einen erfolgreich geladenen und geprüften Datensatz für PERSON und
+  VISIT_OCCURRENCE. Das belegt weder einen vollständigen Produktionslauf noch
+  eine produktionsweite Beladung.
+- **Fachliche Freigaben ausstehend:** Unter anderem sind die Quellenbindung
+  und klinische Freigabe der VISIT_OCCURRENCE-Zuordnungen sowie
+  VISIT_DETAIL-Konzepte und Detailregeln offen. Implementiertes Verhalten ist
+  nicht automatisch fachlich freigegeben.
+- **Produktionsintegrationstests fehlen:** Ein vollständiger Produktionslauf
+  und Integrationstests für alle drei Pipelines sind nicht dokumentiert.
+  Vorhandene optionale PostgreSQL-Integrationstests für den PERSON-Loader
+  ersetzen diese nicht.
+
+## Technologien
+
+Python, pandas, SQLAlchemy 2.x, psycopg 3, PostgreSQL, PyYAML, pytest und
+`unittest`.
+
+## Installation und Tests
+
+Aus dem Repository-Verzeichnis:
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-$env:PERSON_LOADER_TEST_DATABASE_URL = "postgresql+psycopg://<user>:<password>@localhost:5432/<disposable_test_db>"
-$env:PERSON_LOADER_POSTGRES_INTEGRATION = "1"
-python -m pytest -m postgres_integration -v
-Remove-Item Env:\PERSON_LOADER_POSTGRES_INTEGRATION
-Remove-Item Env:\PERSON_LOADER_TEST_DATABASE_URL
+python -m unittest discover -s tests -v
 ```
 
-Each test creates a fresh `person_loader_test_<random-id>` schema, uses
-synthetic records, then drops only that schema. Tests always pass this generated
-schema explicitly to the loader; they never read, write, truncate, or drop
-`dev_omop.person`. The rollback test adds a temporary constraint only to its
-disposable test table. Without opt-in, `python -m pytest` skips these database
-tests and runs the local tests normally.
+Die CSV-Pipelines benötigen keine Datenbankverbindung. PostgreSQL-Läufe
+verwenden die vorhandene `.env`-Konfiguration; Zugangsdaten gehören nicht ins
+Repository. PostgreSQL-Integrationstests sind opt-in und dürfen nur gegen eine
+dafür vorgesehene Testdatenbank ausgeführt werden. Details stehen in der
+[technischen Dokumentation](docs/README_technical.md).
 
-## Experimental VISIT_DETAIL prototype
+## Technische Dokumentation
 
-The independent VISIT_DETAIL prototype selects completed cases
-(`falltyp = 2`), ATTENDANCE movements (`movementtype = 157114`), and the
-inpatient candidate subset (`staytypeid = 11`). The staytype filter scopes the
-prototype to the intervals covered by existing aggregate evidence; it does not
-establish an OMOP clinical mapping. Each `fallaufenthaltid` remains a separate
-candidate interval—records are never merged.
+- [Technische Dokumentation und bisherige README-Inhalte](docs/README_technical.md)
+- [Entwicklungsfortschritt](docs/etl_progress.md)
+- [VISIT_OCCURRENCE-Mappingspezifikation](docs/visit_mapping_specification_v1.md)
+- [VISIT_DETAIL-Mappingspezifikation](docs/visit_detail_mapping_specification_v1.md)
 
-Parent VISIT_OCCURRENCE rows are rebuilt in memory by the existing
-VISIT_OCCURRENCE extraction, transformation, and validation logic. Attendance
-rows are scoped to the same selected completed falls, then matched to valid
-transformed `visit_occurrence_id` values using the existing integer
-normalization policy; the prototype does not join to a possibly empty target
-`dev_omop.visit_occurrence` table.
+## Datenschutz
 
-The transformation produces the 19-column OMOP CDM v5.4 VISIT_DETAIL shape.
-Candidate identifiers and timestamps map from `fallaufenthaltid`, `persnr`,
-`beginn`, and `ende`; `fallid` links to the existing
-`visit_occurrence_id` as the required parent.
-It requires a parent VISIT_OCCURRENCE, matching person identifiers, valid
-non-sentinel start/end datetimes, and containment within known parent visit
-datetime bounds. Missing or invalid parents and intervals are rejected;
-parent visits pending classification and incomplete parent dates remain
-pending because containment cannot be verified. Missing parents, invalid
-parents, person mismatches, and intervals outside parent bounds are reported
-separately. No `visit_detail_concept_id` or `visit_detail_type_concept_id` is
-assigned by default. Otherwise-valid candidates remain pending until an
-explicitly reviewed concept pair is supplied and validated through the shared
-vocabulary lookup.
-
-The PostgreSQL extraction path uses read-only transactions and returns rows
-only in memory. The prototype has no VISIT_DETAIL loader and does not write
-source records, target rows, files, or row-level reports; its runner logs
-aggregate quality counts only. Development validation uses synthetic
-DataFrames and an in-memory SQLite fixture. Run the synthetic tests with:
-
-```powershell
-python -m unittest tests.test_visit_detail_pipeline -v
-```
-
-The read-only PostgreSQL smoke-test command is:
-
-```powershell
-python run_visit_detail_postgres_etl.py --batch-size 500 --row-limit 50
-```
-
-It uses the configured `.env` connection, reconstructs parents in memory, and
-logs aggregate quality metrics only; it performs no VISIT_DETAIL load or
-patient-level export.
+Die Dokumentation beschreibt begrenzte Extraktion, aggregierte
+Datenqualitätsprotokolle und den Verzicht auf patientenbezogene Exporte in den
+PostgreSQL-Runnern. Tests sollen synthetische Daten verwenden; Zugangsdaten
+und echte Patientendaten dürfen nicht in Versionskontrolle oder Berichte
+gelangen. Diese technischen Maßnahmen sind keine Aussage über eine formale
+Datenschutz- oder Compliance-Zertifizierung.
