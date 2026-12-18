@@ -151,6 +151,38 @@ der Phase:
 - Was gilt für die 5 negativen `oebeneid` (vermutlich Alt- oder Testdaten): ausschließen oder mit
   Kennzeichnung laden?
 
+### Stand 18.12.2026 (Phase 2, Zieltabelle gemessen — Planänderung)
+
+`dev_omop.care_site` ist **bereits gefüllt**: 9.838 Zeilen. Jeder `care_site_id` trifft ein
+`orgaebene.oebeneid` (0 ohne Treffer), ID-Bereich 10.030 bis 40.932, kein negativer Wert,
+`care_site_name` stimmt in allen 9.838 Zeilen mit `oebenename` überein und
+`care_site_source_value` in allen 9.838 Zeilen mit `oebenekurz` (5.797 verschiedene Werte).
+`place_of_service_concept_id` und `location_id` sind durchgehend null. Die Zeilenzahl ist genau die
+nicht-negative `orgaebene`-Population (9.843 minus 5 negative), die Ziel-Tabelle enthält also die
+gesamte Orga-Struktur und nicht nur Department und Station.
+
+Daraus folgt für Phase 2:
+
+- Ein CARE_SITE-Loader für Department plus Station würde 478 von 482 Einheiten schon vorhanden finden
+  und nichts einfügen; die restlichen 4 Einheiten tragen negative `oebeneid` und fehlen im Ziel nach
+  derselben Regel, die den Bestand erzeugt hat. Mit der Idempotenz-Regel „vorhandene ID ist Konflikt,
+  nie Update“ ist der CARE_SITE-Load ein verifizierter No-Op und keine Bauaufgabe.
+- Die installierte Tabelle hat sechs Spalten und **kein** `organization_id`; sie weicht damit von
+  CARE_SITE in OMOP CDM v5.4 ab. DDL ist hier nicht vorgesehen, weil Loader keine Tabellen erzeugen
+  oder ändern.
+- Die Vocabulary `Place of Service` ist gar nicht installiert (0 Vocabulary-Zeilen, 0 Konzepte).
+  `place_of_service_concept_id` ist daher nicht abbildbar; der Bestand nutzt null, und null bleibt
+  richtig, bis Vocabulary und fachliche Entscheidung da sind.
+- Wertertrag liegt jetzt in der Besuchreferenz, nicht in der Dimension:
+  `coalesce(oebeneid_station, oebeneid_department)` löst für 6.400.394 von 6.400.739 Zeilen der
+  VISIT_DETAIL-Auswahl gegen das Ziel auf (99,995 %); 345 Zeilen haben gar keine Orga-Einheit.
+  Über alle 19.097.135 Anwesenheitszeilen zeigen 7.385.973 auf eine negative Platzhalter-Abteilung und
+  42.246 auf eine negative Station; diese Einheiten existieren im Ziel nicht, ihre `care_site_id`
+  bleibt null und wird nicht erfunden.
+
+Neue offene Entscheidungen: F4a, welche Orga-Ebene ein Besuch referenziert (Empfehlung: Station,
+sonst Department, sonst null), und F4b, wie mit der fehlenden Spalte `organization_id` umzugehen ist.
+
 ## 5. Phase 3 — DEATH (ca. 0.5 bis 1 Woche)
 
 Zuerst Spalten, Eindeutigkeit je `persnr` und Datumshaltbarkeit von `totenschein` erheben (ist noch

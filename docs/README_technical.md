@@ -800,10 +800,38 @@ Consequences for the CARE_SITE design:
 - `oebenename` and `oebenekurz` are populated for all 9,843 rows with 5,777 distinct names, so names
   are usable as `care_site_name` but never as a key.
 
-Status: measurement recorded, no CARE_SITE extraction, transformation, validation, loader, or
+Target-state measurement, same day and same method: `dev_omop.care_site` is **already populated**
+with 9,838 rows. Every `care_site_id` matches an `orgaebene.oebeneid` (0 unmatched), the id range is
+10,030 to 40,932 with no negative id, and `care_site_name` equals `orgaebene.oebenename` in all
+9,838 rows while `care_site_source_value` equals `orgaebene.oebenekurz` in all 9,838 rows (5,797
+distinct source values). `place_of_service_concept_id` and `location_id` are null in every row. The
+row count equals the non-negative `orgaebene` population (9,843 rows minus the 5 negative ids), so
+the existing content is the whole organization structure, not only departments and stations.
+
+Consequences of the target state:
+
+- A CARE_SITE loader for the Department plus Station scope would find 478 of 482 units already
+  present and would insert nothing; the remaining 4 scope units carry negative `oebeneid` values and
+  are absent from the target by the same rule that produced the existing content. The idempotent,
+  never-update loader semantics make the CARE_SITE load a verified no-op rather than a build task.
+- `dev_omop.care_site` has six columns and no `organization_id`, so this installation deviates from
+  the OMOP CDM v5.4 CARE_SITE contract. Adding the column is DDL and is out of scope here, because
+  loaders never create or alter tables.
+- The `Place of Service` vocabulary is not installed at all (0 vocabulary rows, 0 concepts), so
+  `place_of_service_concept_id` cannot be mapped. The existing target content uses null, and null
+  stays the correct value until the vocabulary and a clinical decision exist.
+- The usable value of Phase 2 is therefore the visit-side reference, not the dimension: resolving
+  `coalesce(oebeneid_station, oebeneid_department)` against `dev_omop.care_site` covers 6,400,394 of
+  the 6,400,739 rows in the VISIT_DETAIL prototype selection (99.995 %), with 345 rows carrying no
+  organization unit at all. Across all 19,097,135 attendance rows, 7,385,973 rows point at a negative
+  placeholder department and 42,246 rows at a negative station; those units do not exist in the
+  target, so the corresponding `care_site_id` must stay null and must never be invented.
+
+Status: measurements recorded. No CARE_SITE extraction, transformation, validation, loader, or
 runner exists yet (only `care_site_id` placeholders that are always null in PERSON,
-VISIT_OCCURRENCE, and VISIT_DETAIL). The remaining level-selection and concept questions are tracked
-as F4 in `docs/roadmap_6_tables.md` and are not decided by this repository.
+VISIT_OCCURRENCE, and VISIT_DETAIL). The remaining questions are tracked in
+`docs/roadmap_6_tables.md`: which organization level a visit should reference, and how to treat the
+missing `organization_id` column. Neither is decided by this repository.
 
 ## Automatic ORBIS catalog binding discovery
 
