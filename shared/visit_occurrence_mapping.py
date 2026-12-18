@@ -129,7 +129,13 @@ def compare_visit_mapping_shadow(
     source_field: str = "ORBIS.fall_status.fallstatus",
     language: str = "de",
 ) -> dict[str, Any]:
-    """Compare current concepts to resolver results using aggregate counts only."""
+    """Compare current concepts to resolver results using aggregate counts only.
+
+    ``status_counts`` reports the shared-engine ``MappingStatus`` buckets for every resolver
+    attempt; rows without a usable source status code are counted in ``unresolved`` with a reason
+    and are not resolver attempts, so ``sum(status_counts.values())`` can be lower than
+    ``records``.
+    """
     required = {"visit_concept_id", "_status_ids"}
     missing = sorted(required - set(candidates.columns))
     if missing:
@@ -137,6 +143,7 @@ def compare_visit_mapping_shadow(
 
     matching = differing = unresolved = 0
     unresolved_reasons: Counter[str] = Counter()
+    status_counts = {status.value: 0 for status in MappingStatus}
     for record in candidates.loc[:, ["visit_concept_id", "_status_ids"]].to_dict(orient="records"):
         status_ids = tuple(record["_status_ids"] or ())
         normalized_statuses = {str(code) for code in status_ids}
@@ -156,6 +163,7 @@ def compare_visit_mapping_shadow(
             continue
 
         resolution = resolver.resolve(source_field, source_code, language=language)
+        status_counts[resolution.status.value] += 1
         if resolution.status is not MappingStatus.MAPPED or resolution.concept_id is None:
             unresolved += 1
             reason = resolution.issues[0] if resolution.issues else resolution.status.value
@@ -175,5 +183,6 @@ def compare_visit_mapping_shadow(
         "matching": matching,
         "differing": differing,
         "unresolved": unresolved,
+        "status_counts": status_counts,
         "unresolved_reasons": dict(sorted(unresolved_reasons.items())),
     }

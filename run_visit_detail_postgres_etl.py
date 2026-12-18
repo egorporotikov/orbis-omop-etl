@@ -1,15 +1,17 @@
 """Run the ORBIS-to-OMOP VISIT_DETAIL pipeline with read-only and guarded load paths."""
 
 import argparse
+import json
 import logging
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import pandas as pd
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from config.database import create_database_engine
 from config.settings import load_settings
 from extract.postgres_utils import (
     DEFAULT_POSTGRES_BATCH_SIZE,
@@ -19,6 +21,12 @@ from extract.visit_detail_postgres_extract import extract_visit_detail_postgres
 from extract.visit_occurrence_postgres_extract import extract_visit_occurrence_postgres
 from load.visit_detail_load import VisitDetailLoadResult, load_visit_detail
 from reporting.visit_detail_report import log_visit_detail_quality_diagnostics
+from shared.db_engine import database_engine
+from shared.visit_detail_mapping import (
+    create_visit_detail_catalog_resolver,
+    load_visit_detail_mapping_config,
+    summarize_visit_detail_mapping_shadow,
+)
 from shared.vocabulary import ConceptLookup, VocabularyRepository
 from transform.visit_detail_transform import (
     CARE_SITE_ORG_COLUMNS,
@@ -66,8 +74,13 @@ def _run_visit_detail_pipeline(
     fall_ids: list[int] | None = None,
     detail_ids: list[int] | None = None,
     attendance_records: pd.DataFrame | None = None,
+    shadow_observer: Callable[[pd.DataFrame], None] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Extract attendance rows and their parent visits, transform, and validate."""
+    """Extract attendance rows and their parent visits, transform, and validate.
+
+    ``shadow_observer`` receives the transformed candidate frame before validation. It is
+    observation only: it never changes candidate values, approved concepts, or the return value.
+    """
     falls, fall_statuses = extract_visit_occurrence_postgres(
         engine,
         source_schema=source_schema,
@@ -108,6 +121,8 @@ def _run_visit_detail_pipeline(
         source_records,
         care_site_rule=care_site_rule,
     )
+    if shadow_observer is not None:
+        shadow_observer(candidates)
     vocabulary_repository = VocabularyRepository(engine, schema=target_schema)
     concept_lookup = ConceptLookup(vocabulary_repository)
     load_ready, pending, quality_records = validate_visit_detail_candidates(
@@ -126,6 +141,7 @@ def run_visit_detail_postgres_etl(
     row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
     care_site_rule: str = CARE_SITE_RULE_NONE,
+    shadow_observer: Callable[[pd.DataFrame], None] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Validate detail intervals against in-memory transformed parent visits."""
     _, _, load_ready, pending, quality_records = _run_visit_detail_pipeline(
@@ -136,8 +152,65 @@ def run_visit_detail_postgres_etl(
         row_limit=row_limit,
         approved_concepts=approved_concepts,
         care_site_rule=care_site_rule,
+        shadow_observer=shadow_observer,
     )
     return load_ready, pending, quality_records
+
+
+def run_visit_detail_mapping_shadow(
+    engine: Engine,
+    *,
+    source_schema: str = "orbis",
+    target_schema: str = "dev_omop",
+    batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
+    row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
+    care_site_rule: str = CARE_SITE_RULE_NONE,
+    mapping_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Report shared-vocabulary mapping status for the same rows, without applying anything.
+
+    Read-only by construction: the vocabulary repository resolves through
+    ``read_only_connection``, no concept id is written into the candidates, the validator and
+    loader run exactly as before, and no approval is created.
+    """
+    config = load_visit_detail_mapping_config() if mapping_config is None else mapping_config
+    resolver = create_visit_detail_catalog_resolver(
+        engine,
+        config=config,
+        source_schema=source_schema,
+        target_schema=target_schema,
+    )
+    reports: list[dict[str, Any]] = []
+
+    def observe(candidates: pd.DataFrame) -> None:
+        reports.append(summarize_visit_detail_mapping_shadow(candidates, resolver, config=config))
+
+    load_ready, pending, _ = run_visit_detail_postgres_etl(
+        engine,
+        source_schema=source_schema,
+        target_schema=target_schema,
+        batch_size=batch_size,
+        row_limit=row_limit,
+        care_site_rule=care_site_rule,
+        shadow_observer=observe,
+    )
+    report = reports[0] if reports else summarize_visit_detail_mapping_shadow(
+        pd.DataFrame(
+            columns=[
+                "visit_detail_concept_id",
+                "visit_detail_type_concept_id",
+                "_movementtype_integer",
+                "_staytypeid_integer",
+            ]
+        ),
+        resolver,
+        config=config,
+    )
+    return {
+        **report,
+        "pipeline_load_ready": len(load_ready),
+        "pipeline_pending": len(pending),
+    }
 
 
 def _validate_single_detail_id(visit_detail_id: int) -> None:
@@ -358,7 +431,7 @@ def _attach_transformed_parents(
     )
 
 
-def _build_approved_concepts(
+def build_approved_concepts(
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
 ) -> ApprovedVisitDetailConcepts | None:
@@ -445,9 +518,19 @@ def main() -> int:
             "or station_then_department. Unresolvable units stay null."
         ),
     )
+    parser.add_argument(
+        "--mapping-shadow",
+        action="store_true",
+        help=(
+            "Read-only shadow report of the shared vocabulary mapping engine for the same "
+            "aggregate rows. Applies no concepts and cannot be combined with --execute."
+        ),
+    )
     args = parser.parse_args()
     if args.execute and not args.authorize_single_visit_detail_load:
         parser.error("--execute requires --authorize-single-visit-detail-load")
+    if args.mapping_shadow and args.execute:
+        parser.error("--mapping-shadow is read-only and cannot be combined with --execute")
     if args.authorize_single_visit_detail_load and not args.execute:
         parser.error("--authorize-single-visit-detail-load requires --execute")
     if args.execute and args.visit_detail_id is None:
@@ -456,75 +539,95 @@ def main() -> int:
         parser.error("--end-to-end-dry-run requires --visit-detail-id")
     if args.visit_detail_id is not None and args.row_limit != 1:
         parser.error("--visit-detail-id requires --row-limit 1")
-    approved_concepts = _build_approved_concepts(args, parser)
+    if args.mapping_shadow and args.visit_detail_id is not None:
+        parser.error("--mapping-shadow reports the aggregate path; omit --visit-detail-id")
+    approved_concepts = build_approved_concepts(args, parser)
     try:
         care_site_rule = resolve_care_site_rule(args.care_site_rule)
     except ValueError as exc:
         parser.error(str(exc))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    engine = None
     try:
         settings = load_settings()
-        engine = create_database_engine(settings)
-        if args.visit_detail_id is not None:
-            result = (
-                run_visit_detail_single_load(
+        with database_engine(settings) as engine:
+            if args.visit_detail_id is not None:
+                result = (
+                    run_visit_detail_single_load(
+                        engine,
+                        args.visit_detail_id,
+                        authorized=args.authorize_single_visit_detail_load,
+                        source_schema=settings.source_schema,
+                        target_schema=settings.target_schema,
+                        batch_size=args.batch_size,
+                        approved_concepts=approved_concepts,
+                        care_site_rule=care_site_rule,
+                    )
+                    if args.execute
+                    else run_visit_detail_end_to_end_dry_run(
+                        engine,
+                        args.visit_detail_id,
+                        source_schema=settings.source_schema,
+                        target_schema=settings.target_schema,
+                        batch_size=args.batch_size,
+                        approved_concepts=approved_concepts,
+                        care_site_rule=care_site_rule,
+                    )
+                )
+                LOGGER.info(
+                    "VISIT_DETAIL single-record run: %d source rows, %d parent falls, "
+                    "%d load-ready, %d pending, %d loaded, dry_run=%s, conflicts=%d",
+                    result.source_attendance_records,
+                    result.parent_fall_records,
+                    result.valid_details,
+                    result.pending_details,
+                    result.load_result.loaded_rows,
+                    result.load_result.dry_run,
+                    result.load_result.existing_id_conflicts,
+                )
+                return 0
+
+            if args.mapping_shadow:
+                report = run_visit_detail_mapping_shadow(
                     engine,
-                    args.visit_detail_id,
-                    authorized=args.authorize_single_visit_detail_load,
                     source_schema=settings.source_schema,
                     target_schema=settings.target_schema,
                     batch_size=args.batch_size,
-                    approved_concepts=approved_concepts,
+                    row_limit=args.row_limit,
                     care_site_rule=care_site_rule,
                 )
-                if args.execute
-                else run_visit_detail_end_to_end_dry_run(
-                    engine,
-                    args.visit_detail_id,
-                    source_schema=settings.source_schema,
-                    target_schema=settings.target_schema,
-                    batch_size=args.batch_size,
-                    approved_concepts=approved_concepts,
-                    care_site_rule=care_site_rule,
+                LOGGER.info(
+                    "VISIT_DETAIL mapping shadow report: %s",
+                    json.dumps(report, sort_keys=True, default=str),
                 )
+                LOGGER.info(
+                    "VISIT_DETAIL mapping shadow complete: applied_to_transformation=%s, "
+                    "approval_gate_bypassed=%s, approval_activatable=%s",
+                    report["applied_to_transformation"],
+                    report["approval_gate_bypassed"],
+                    report["adapter"]["activatable"],
+                )
+                return 0
+
+            load_ready, pending, quality_records = run_visit_detail_postgres_etl(
+                engine,
+                source_schema=settings.source_schema,
+                target_schema=settings.target_schema,
+                batch_size=args.batch_size,
+                row_limit=args.row_limit,
+                approved_concepts=approved_concepts,
+                care_site_rule=care_site_rule,
             )
+            log_visit_detail_quality_diagnostics(quality_records, LOGGER)
             LOGGER.info(
-                "VISIT_DETAIL single-record run: %d source rows, %d parent falls, "
-                "%d load-ready, %d pending, %d loaded, dry_run=%s, conflicts=%d",
-                result.source_attendance_records,
-                result.parent_fall_records,
-                result.valid_details,
-                result.pending_details,
-                result.load_result.loaded_rows,
-                result.load_result.dry_run,
-                result.load_result.existing_id_conflicts,
+                "VISIT_DETAIL prototype complete: %d load-ready, %d pending",
+                len(load_ready),
+                len(pending),
             )
             return 0
-
-        load_ready, pending, quality_records = run_visit_detail_postgres_etl(
-            engine,
-            source_schema=settings.source_schema,
-            target_schema=settings.target_schema,
-            batch_size=args.batch_size,
-            row_limit=args.row_limit,
-            approved_concepts=approved_concepts,
-            care_site_rule=care_site_rule,
-        )
-        log_visit_detail_quality_diagnostics(quality_records, LOGGER)
-        LOGGER.info(
-            "VISIT_DETAIL prototype complete: %d load-ready, %d pending",
-            len(load_ready),
-            len(pending),
-        )
-        return 0
     except (OSError, ValueError, SQLAlchemyError, pd.errors.ParserError) as exc:
         LOGGER.error("VISIT_DETAIL prototype failed (%s)", type(exc).__name__)
         return 1
-    finally:
-        if engine is not None:
-            engine.dispose()
 
 
 if __name__ == "__main__":

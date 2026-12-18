@@ -10,7 +10,6 @@ import pandas as pd
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from config.database import create_database_engine
 from config.settings import load_settings
 from extract.person_postgres_extract import (
     PersonSelectionMode,
@@ -26,6 +25,7 @@ from reporting.person_quality_report import (
     log_person_quality_summary,
     summarize_person_quality,
 )
+from shared.db_engine import database_engine
 from shared.person_gender_mapping import (
     get_default_person_gender_mapper,
     summarize_person_gender_mapping,
@@ -281,64 +281,60 @@ def main() -> int:
     if args.person_id is not None and args.row_limit != 1:
         parser.error("--person-id requires --row-limit 1")
 
-    engine = None
     try:
         settings = load_settings()
-        engine = create_database_engine(settings)
-        if args.person_id is not None:
-            result = run_person_postgres_single_patient_load(
-                engine,
-                args.person_id,
-                authorized=args.authorize_single_patient_load,
-                execute=args.execute,
-                source_schema=settings.source_schema,
-                batch_size=args.batch_size,
-                target_schema=settings.target_schema,
-                selection_mode=args.selection_mode,
-            )
-            LOGGER.info(
-                "PERSON single-patient %s complete: source_records=%d "
-                "valid_records=%d rejected_records=%d quality_records=%d "
-                "existing_id_conflicts=%d new_rows_ready=%d loaded_rows=%d",
-                "load" if args.execute else "dry-run",
-                result.source_records,
-                result.valid_records,
-                result.rejected_records,
-                result.quality_records,
-                result.load_result.existing_rows,
-                result.load_result.valid_rows - result.load_result.existing_rows,
-                result.load_result.loaded_rows,
-            )
-        else:
-            result = run_person_postgres_end_to_end_dry_run(
-                engine,
-                source_schema=settings.source_schema,
-                batch_size=args.batch_size,
-                row_limit=args.row_limit,
-                target_schema=settings.target_schema,
-                selection_mode=args.selection_mode,
-            )
-            LOGGER.info(
-                "PERSON end-to-end dry-run complete: source_records=%d "
-                "valid_records=%d rejected_records=%d quality_records=%d "
-                "valid_records_with_warnings=%d existing_id_conflicts=%d "
-                "new_rows_ready=%d loaded_rows=%d",
-                result.source_records,
-                result.valid_records,
-                result.rejected_records,
-                result.quality_records,
-                result.valid_records_with_warnings,
-                result.load_result.existing_rows,
-                result.load_result.valid_rows - result.load_result.existing_rows,
-                result.load_result.loaded_rows,
-            )
-        return 0
+        with database_engine(settings) as engine:
+            if args.person_id is not None:
+                result = run_person_postgres_single_patient_load(
+                    engine,
+                    args.person_id,
+                    authorized=args.authorize_single_patient_load,
+                    execute=args.execute,
+                    source_schema=settings.source_schema,
+                    batch_size=args.batch_size,
+                    target_schema=settings.target_schema,
+                    selection_mode=args.selection_mode,
+                )
+                LOGGER.info(
+                    "PERSON single-patient %s complete: source_records=%d "
+                    "valid_records=%d rejected_records=%d quality_records=%d "
+                    "existing_id_conflicts=%d new_rows_ready=%d loaded_rows=%d",
+                    "load" if args.execute else "dry-run",
+                    result.source_records,
+                    result.valid_records,
+                    result.rejected_records,
+                    result.quality_records,
+                    result.load_result.existing_rows,
+                    result.load_result.valid_rows - result.load_result.existing_rows,
+                    result.load_result.loaded_rows,
+                )
+            else:
+                result = run_person_postgres_end_to_end_dry_run(
+                    engine,
+                    source_schema=settings.source_schema,
+                    batch_size=args.batch_size,
+                    row_limit=args.row_limit,
+                    target_schema=settings.target_schema,
+                    selection_mode=args.selection_mode,
+                )
+                LOGGER.info(
+                    "PERSON end-to-end dry-run complete: source_records=%d "
+                    "valid_records=%d rejected_records=%d quality_records=%d "
+                    "valid_records_with_warnings=%d existing_id_conflicts=%d "
+                    "new_rows_ready=%d loaded_rows=%d",
+                    result.source_records,
+                    result.valid_records,
+                    result.rejected_records,
+                    result.quality_records,
+                    result.valid_records_with_warnings,
+                    result.load_result.existing_rows,
+                    result.load_result.valid_rows - result.load_result.existing_rows,
+                    result.load_result.loaded_rows,
+                )
+            return 0
     except (OSError, ValueError, SQLAlchemyError, pd.errors.ParserError) as exc:
         LOGGER.exception("PERSON PostgreSQL run failed")
         return 1
-    finally:
-        if engine is not None:
-            engine.dispose()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,345 @@
+"""Synthetic tests for the single-command read-only pipeline orchestrator.
+
+These tests use fake stages and a stubbed loader boundary; they never open a database
+connection, never read .env, and assert that the command cannot write.
+"""
+
+from pathlib import Path
+import sys
+import unittest
+
+import pandas as pd
+
+import run_all_postgres_etl as orchestrator
+from config.settings import Settings
+from run_person_postgres_etl import PersonPostgresDryRunResult
+import shared.db_engine as db_engine_module
+from shared.db_engine import database_engine
+
+
+def _context(**overrides):
+    values = {
+        "source_schema": "orbis",
+        "target_schema": "dev_omop",
+        "batch_size": 100,
+        "row_limit": 50,
+        "care_site_rule": "none",
+        "approved_concepts": None,
+    }
+    values.update(overrides)
+    return orchestrator.StageContext(**values)
+
+
+def _settings() -> Settings:
+    return Settings(
+        db_host="synthetic-host",
+        db_port=5432,
+        db_user="synthetic-user",
+        db_password="synthetic-password",
+        db_name="synthetic-db",
+        source_schema="orbis",
+        target_schema="dev_omop",
+        log_level="INFO",
+        metadata_export_path=Path("data") / "metadata.json",
+    )
+
+
+class _StubEngine:
+    def __init__(self) -> None:
+        self.disposed = False
+
+    def dispose(self) -> None:
+        self.disposed = True
+
+
+class SharedEngineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.original_create = db_engine_module.create_database_engine
+        self.original_load = db_engine_module.load_settings
+        self.addCleanup(self._restore)
+        self.created: list[Settings] = []
+        self.engines: list[_StubEngine] = []
+
+    def _restore(self) -> None:
+        db_engine_module.create_database_engine = self.original_create
+        db_engine_module.load_settings = self.original_load
+
+    def _stub_creation(self) -> None:
+        def create(settings):
+            self.created.append(settings)
+            engine = _StubEngine()
+            self.engines.append(engine)
+            return engine
+
+        db_engine_module.create_database_engine = create
+
+    def test_supplied_settings_are_used_and_the_engine_is_disposed(self) -> None:
+        self._stub_creation()
+        settings = _settings()
+
+        with database_engine(settings) as engine:
+            self.assertIs(engine, self.engines[0])
+            self.assertFalse(engine.disposed)
+
+        self.assertTrue(engine.disposed)
+        self.assertEqual(self.created, [settings])
+
+    def test_each_block_gets_its_own_engine(self) -> None:
+        self._stub_creation()
+
+        with database_engine(_settings()):
+            pass
+        with database_engine(_settings()):
+            pass
+
+        self.assertEqual(len(self.engines), 2)
+        self.assertTrue(all(engine.disposed for engine in self.engines))
+
+    def test_engine_is_disposed_when_the_body_raises(self) -> None:
+        self._stub_creation()
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic failure"):
+            with database_engine(_settings()) as engine:
+                raise RuntimeError("synthetic failure")
+
+        self.assertTrue(engine.disposed)
+
+    def test_settings_are_resolved_when_not_supplied(self) -> None:
+        self._stub_creation()
+        sentinel = _settings()
+        db_engine_module.load_settings = lambda: sentinel
+
+        with database_engine() as engine:
+            pass
+
+        self.assertEqual(self.created, [sentinel])
+        self.assertTrue(engine.disposed)
+
+
+class StageResolutionTests(unittest.TestCase):
+    def test_stages_always_run_in_dependency_order(self) -> None:
+        self.assertEqual(
+            orchestrator.resolve_stages("visit_detail,person,visit_occurrence"),
+            orchestrator.STAGE_ORDER,
+        )
+
+    def test_stage_subset_is_respected(self) -> None:
+        self.assertEqual(
+            orchestrator.resolve_stages("visit_detail"),
+            (orchestrator.VISIT_DETAIL_STAGE,),
+        )
+
+    def test_unknown_and_empty_stage_selections_are_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown stage"):
+            orchestrator.resolve_stages("person,death")
+        with self.assertRaisesRegex(ValueError, "at least one stage"):
+            orchestrator.resolve_stages(" ,, ")
+
+    def test_registry_covers_every_stage(self) -> None:
+        self.assertEqual(set(orchestrator.DEFAULT_STAGES), set(orchestrator.STAGE_ORDER))
+
+
+class StageExecutionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.calls: list[str] = []
+
+    def _registry(self, failing: str | None = None):
+        def make_stage(name: str):
+            def stage(engine, context):
+                self.calls.append(name)
+                self.assertIs(engine, self)
+                if name == failing:
+                    raise ValueError("synthetic stage failure")
+                return f"rows={context.row_limit}"
+
+            return stage
+
+        return {name: make_stage(name) for name in orchestrator.STAGE_ORDER}
+
+    def test_stages_run_in_order_with_one_shared_engine(self) -> None:
+        outcomes = orchestrator.run_readiness_stages(
+            self, _context(), registry=self._registry()
+        )
+
+        self.assertEqual(self.calls, list(orchestrator.STAGE_ORDER))
+        self.assertEqual([outcome.status for outcome in outcomes], ["ok", "ok", "ok"])
+        self.assertEqual([outcome.detail for outcome in outcomes], ["rows=50"] * 3)
+
+    def test_failing_stage_does_not_stop_the_remaining_stages(self) -> None:
+        outcomes = orchestrator.run_readiness_stages(
+            self,
+            _context(),
+            stages=orchestrator.STAGE_ORDER,
+            registry=self._registry(failing=orchestrator.VISIT_OCCURRENCE_STAGE),
+        )
+
+        self.assertEqual(self.calls, list(orchestrator.STAGE_ORDER))
+        self.assertEqual(
+            [outcome.status for outcome in outcomes],
+            ["ok", "failed", "ok"],
+        )
+        self.assertEqual(outcomes[1].detail, "ValueError")
+
+    def test_unselected_stages_are_reported_as_skipped(self) -> None:
+        outcomes = orchestrator.run_readiness_stages(
+            self,
+            _context(),
+            stages=(orchestrator.VISIT_DETAIL_STAGE,),
+            registry=self._registry(),
+        )
+
+        self.assertEqual(self.calls, [orchestrator.VISIT_DETAIL_STAGE])
+        self.assertEqual(
+            [(outcome.stage, outcome.status) for outcome in outcomes],
+            [
+                (orchestrator.PERSON_STAGE, "skipped"),
+                (orchestrator.VISIT_OCCURRENCE_STAGE, "skipped"),
+                (orchestrator.VISIT_DETAIL_STAGE, "ok"),
+            ],
+        )
+
+
+class StageDetailTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.original = {
+            "person": orchestrator.run_person_postgres_end_to_end_dry_run,
+            "visit": orchestrator.run_visit_occurrence_postgres_etl,
+            "detail": orchestrator.run_visit_detail_postgres_etl,
+            "diagnostics": orchestrator.log_visit_detail_quality_diagnostics,
+        }
+        self.addCleanup(self._restore)
+
+    def _restore(self) -> None:
+        orchestrator.run_person_postgres_end_to_end_dry_run = self.original["person"]
+        orchestrator.run_visit_occurrence_postgres_etl = self.original["visit"]
+        orchestrator.run_visit_detail_postgres_etl = self.original["detail"]
+        orchestrator.log_visit_detail_quality_diagnostics = self.original["diagnostics"]
+
+    def test_person_stage_is_capped_by_its_own_guard(self) -> None:
+        captured: dict[str, object] = {}
+
+        class LoadResult:
+            existing_rows = 3
+            valid_rows = 7
+            loaded_rows = 0
+            dry_run = True
+
+        def fake_run(engine, **kwargs):
+            captured.update(kwargs)
+            return PersonPostgresDryRunResult(
+                source_records=50,
+                valid_records=47,
+                rejected_records=3,
+                quality_records=4,
+                valid_records_with_warnings=2,
+                load_result=LoadResult(),
+            )
+
+        orchestrator.run_person_postgres_end_to_end_dry_run = fake_run
+        detail = orchestrator._person_stage(None, _context(row_limit=500))
+
+        self.assertEqual(
+            captured["row_limit"], orchestrator.MAX_END_TO_END_DRY_RUN_ROWS
+        )
+        self.assertEqual(captured["selection_mode"], "missing-in-omop")
+        self.assertIn("row_limit=50", detail)
+        self.assertIn("existing_id_conflicts=3", detail)
+        self.assertIn("new_rows_ready=4", detail)
+        self.assertIn("loaded_rows=0", detail)
+        self.assertIn("dry_run=True", detail)
+
+    def test_visit_stage_counts_rejected_falls_in_aggregate(self) -> None:
+        def fake_run(engine, **kwargs):
+            self.assertEqual(kwargs["selection_mode"], "completed")
+            visits = pd.DataFrame({"visit_occurrence_id": [1, 2, 3]})
+            quality = pd.DataFrame(
+                {
+                    "record_type": ["fall", "fall", "fall_status"],
+                    "record_status": ["included", "rejected", "included"],
+                }
+            )
+            return visits, quality
+
+        orchestrator.run_visit_occurrence_postgres_etl = fake_run
+        detail = orchestrator._visit_occurrence_stage(None, _context(row_limit=25))
+
+        self.assertIn("valid_visits=3", detail)
+        self.assertIn("rejected_falls=1", detail)
+        self.assertIn("row_limit=25", detail)
+
+    def test_detail_stage_reports_the_approval_gate(self) -> None:
+        quality = pd.DataFrame({"record_type": [], "record_status": []})
+
+        def fake_run(engine, **kwargs):
+            return pd.DataFrame({"visit_detail_id": [1]}), pd.DataFrame(), quality
+
+        orchestrator.run_visit_detail_postgres_etl = fake_run
+        orchestrator.log_visit_detail_quality_diagnostics = lambda *_: None
+
+        pending = orchestrator._visit_detail_stage(None, _context())
+        self.assertIn("load_ready=1", pending)
+        self.assertIn("pending=0", pending)
+        self.assertIn("approval_pending", pending)
+        self.assertIn("care_site_rule=none", pending)
+
+        supplied = orchestrator._visit_detail_stage(
+            None,
+            _context(
+                care_site_rule="station_then_department",
+                approved_concepts=object(),
+            ),
+        )
+        self.assertIn("approval_supplied", supplied)
+        self.assertIn("care_site_rule=station_then_department", supplied)
+
+
+class CommandGuardTests(unittest.TestCase):
+    def test_parser_offers_no_write_or_authorization_flags(self) -> None:
+        parser = orchestrator.build_parser()
+        options = {action.dest for action in parser._actions}
+        for forbidden in (
+            "execute",
+            "authorize_single_patient_load",
+            "authorize_single_visit_load",
+            "authorize_single_visit_detail_load",
+            "person_id",
+            "visit_id",
+            "visit_detail_id",
+        ):
+            self.assertNotIn(forbidden, options)
+
+    def test_module_contains_no_write_path(self) -> None:
+        source = Path(orchestrator.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("execute=True", source)
+        self.assertNotIn("authorize_single", source)
+        self.assertNotIn("load_visit_detail(", source)
+        self.assertNotIn("load_visit_occurrence(", source)
+        self.assertNotIn("load_person(", source)
+
+    def test_rejected_command_lines(self) -> None:
+        cases = (
+            ["--row-limit", "0"],
+            ["--batch-size", "0"],
+            ["--stages", "death"],
+            ["--care-site-rule", "ward"],
+            ["--approved-detail-concept-id", "9203"],
+            ["--execute"],
+        )
+        for argv in cases:
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as caught:
+                    self._run(argv)
+                self.assertEqual(caught.exception.code, 2)
+
+    @staticmethod
+    def _run(argv: list[str]) -> int:
+        original = sys.argv
+        sys.argv = ["run_all_postgres_etl.py", *argv]
+        try:
+            return orchestrator.main()
+        finally:
+            sys.argv = original
+
+
+if __name__ == "__main__":
+    unittest.main()

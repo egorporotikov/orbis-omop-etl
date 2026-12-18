@@ -1,11 +1,17 @@
 """Synthetic tests for centralized VISIT mapping and shadow comparison."""
 
 from datetime import date
+import sys
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 
+from run_visit_occurrence_postgres_etl import (
+    main,
+    run_visit_occurrence_mapping_shadow,
+)
 from shared.visit_occurrence_mapping import (
     compare_visit_mapping_shadow,
     create_visit_catalog_resolver,
@@ -130,6 +136,8 @@ class VisitOccurrenceMappingTests(unittest.TestCase):
 
         self.assertEqual(summary["unresolved"], 5)
         self.assertEqual(summary["unresolved_reasons"]["catalog_field_binding_pending_review"], 3)
+        self.assertEqual(summary["status_counts"]["pending_review"], 3)
+        self.assertEqual(sum(summary["status_counts"].values()), 3)
         self.assertNotIn("local_mapping_pending_review", summary["unresolved_reasons"])
 
     def test_shadow_comparison_handles_matches_differences_and_resolution_failures(self) -> None:
@@ -259,6 +267,108 @@ class _SyntheticRepository:
 
     def get_vocabulary_version(self, vocabulary_id):
         return self.versions.get(vocabulary_id)
+
+
+class VisitOccurrenceShadowRunnerTests(unittest.TestCase):
+    def test_mapping_shadow_flag_is_rejected_with_execution(self) -> None:
+        argv = [
+            "run_visit_occurrence_postgres_etl.py",
+            "--mapping-shadow",
+            "--execute",
+            "--authorize-single-visit-load",
+            "--visit-id",
+            "7",
+            "--row-limit",
+            "1",
+        ]
+        with patch.object(sys, "argv", argv):
+            with self.assertRaises(SystemExit) as ctx:
+                main()
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_mapping_shadow_flag_is_rejected_for_single_visit_path(self) -> None:
+        argv = [
+            "run_visit_occurrence_postgres_etl.py",
+            "--mapping-shadow",
+            "--visit-id",
+            "7",
+            "--row-limit",
+            "1",
+        ]
+        with patch.object(sys, "argv", argv):
+            with self.assertRaises(SystemExit) as ctx:
+                main()
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_mapping_shadow_wrapper_reports_aggregates_without_applying(self) -> None:
+        candidates = pd.DataFrame(
+            {"visit_concept_id": [9202, pd.NA], "_status_ids": [(1,), (11,)]}
+        )
+        seen: dict[str, object] = {}
+
+        def fake_extract(engine, **kwargs):
+            seen["row_limit"] = kwargs["row_limit"]
+            return pd.DataFrame({"fallid": [1, 2]}), pd.DataFrame({"fallstatusid": [1, 11]})
+
+        def fake_transform(falls, fall_statuses):
+            return candidates, pd.DataFrame()
+
+        def fake_resolver(engine, *, config, **kwargs):
+            seen["binding_status"] = config["catalog_binding"]["status"]
+            return _SyntheticResolver(
+                {
+                    "1": _resolution(MappingStatus.MAPPED, 9202),
+                    "11": _resolution(
+                        MappingStatus.PENDING_REVIEW, issue="local_mapping_pending_review"
+                    ),
+                }
+            )
+
+        def fake_validate(config, lookup, **kwargs):
+            return (
+                {
+                    "concept_id": 9201,
+                    "status": "invalid_or_unverified",
+                    "installed_vocabulary_version": "Visit 20211216",
+                    "issues": ("vocabulary_version_mismatch",),
+                },
+            )
+
+        with (
+            patch(
+                "run_visit_occurrence_postgres_etl.extract_visit_occurrence_postgres",
+                fake_extract,
+            ),
+            patch(
+                "run_visit_occurrence_postgres_etl.transform_visit_occurrence", fake_transform
+            ),
+            patch(
+                "run_visit_occurrence_postgres_etl.create_visit_catalog_resolver", fake_resolver
+            ),
+            patch(
+                "run_visit_occurrence_postgres_etl.validate_visit_target_concepts", fake_validate
+            ),
+        ):
+            report = run_visit_occurrence_mapping_shadow(None, row_limit=5)
+
+        self.assertEqual(seen["row_limit"], 5)
+        self.assertEqual(seen["binding_status"], "verified")
+        self.assertEqual(report["records"], 2)
+        self.assertEqual(report["matching"], 1)
+        self.assertEqual(report["differing"], 0)
+        self.assertEqual(report["unresolved"], 1)
+        self.assertEqual(report["status_counts"]["mapped"], 1)
+        self.assertEqual(report["status_counts"]["pending_review"], 1)
+        self.assertEqual(report["status_counts"]["unmapped"], 0)
+        self.assertEqual(report["binding_status"], "verified")
+        self.assertEqual(report["catalog_id"], 85656)
+        self.assertEqual(report["mapping_approval_statuses"], {"pending": 2})
+        self.assertFalse(report["applied_to_transformation"])
+        self.assertFalse(report["approval_gate_bypassed"])
+        self.assertEqual(report["target_concepts"][0]["concept_id"], 9201)
+        self.assertEqual(
+            report["target_concepts"][0]["installed_vocabulary_version"], "Visit 20211216"
+        )
 
 
 if __name__ == "__main__":
