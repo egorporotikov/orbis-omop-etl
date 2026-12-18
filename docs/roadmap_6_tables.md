@@ -113,6 +113,44 @@ Freigabeflag bleibt jeder Kandidat `pending_validation` und der Runner schreibt 
 4. `care_site_id` in VISIT_OCCURRENCE und `visit_detail_field_of_care_id` in VISIT_DETAIL erst
    hinter einer Konfiguration, sobald F4 beantwortet ist.
 
+### Stand 18.12.2026 (Phase 2, Schritt 1 gemessen)
+
+Read-only nachgewiesen (nur Aggregate, Datenstand 18.12.2026):
+
+- Die Planungshypothese ist widerlegt: `fall_aufenthalt.oebeneid_*` verknüpft **nie** auf
+  `fachabteilung.fachabtid` — 0 Treffer bei allen vier Spalten. Einziges gültiges Schlüsselziel ist
+  `orgaebene.oebeneid`, und dort treffen alle vier Spalten zu 100 % ein.
+- `fall_aufenthalt` (19.097.135 Zeilen): `oebeneid_department` 14.494.138 nicht-leere Werte
+  (75,9 %, 354 verschieden), `oebeneid_station` 7.967.171 (41,7 %, 128 verschieden),
+  `oebeneid_bed` 4.385.827 (23,0 %, 4.887 verschieden), `oebeneid_room` 4.473.445 (23,4 %,
+  1.402 verschieden). Alle vier Spalten sind vom Typ INTEGER.
+- `orgaebene`: 9.843 Zeilen, `oebeneid` in jeder Zeile eindeutig, 20 verschiedene `orgatype`,
+  8.762 Zeilen ohne `gueltigbis` (offene Gültigkeit). `oebenename` und `oebenekurz` sind in allen
+  Zeilen belegt, bei 5.777 verschiedenen Namen — Namensduplikate schließen einen Namen als Schlüssel
+  aus. Bereich von `oebeneid`: -400 bis 40.932, davon 5 Zeilen negativ; alles passt in signed 32 bit.
+- `oebene_fach` ist die einzige Brücke zu `fachabteilung`: 598 Zeilen, `ofa_oebeneid` eindeutig
+  (0 Einheiten mit mehreren Zuordnungen), 44 verschiedene `fachabtid`. Nur 90 von 354
+  Department-Werten (25,4 %) haben eine Brücke, Station/Bett/Zimmer haben keine.
+  `fachabteilung.ik_nr` ist in allen 134 Zeilen leer; der institutionelle Schlüssel steht nicht zur
+  Verfügung.
+- `orgaebene.betriebsstellenid` hat über 9.843 Zeilen nur 2 verschiedene Werte und kann keine
+  ORGANIZATION-Feinheit tragen.
+- `oebeneid_department` mischt 3 verschiedene Orga-Ebenen (206 / 84 / 64 verschiedene Werte pro
+  `orgatype`) — „Department" ist kein einheitlicher `orgatype`.
+
+Schritt 2 ist damit möglich: `care_site_id = orgaebene.oebeneid` ist deterministisch,
+laufzeitunabhängig und 32-bit-fähig. Die Modellentscheidung F4 bleibt offen und blockiert den Rest
+der Phase:
+
+- Welche Ebenen werden CARE_SITE-Zeilen: nur Department, Department plus Station, oder alle vier
+  Ebenen (bis zu 6.771 Einheiten)?
+- Welcher Text wird `care_site_source_value` (Kurzname aus `orgaebene`?) und bleibt
+  `place_of_service_concept_id` bis zu einer Freigabe leer? Empfehlung: ja, es wird kein Konzept
+  erfunden.
+- Bleibt `organization_id` leer, weil es keine brauchbare ORGANIZATION-Quelle gibt?
+- Was gilt für die 5 negativen `oebeneid` (vermutlich Alt- oder Testdaten): ausschließen oder mit
+  Kennzeichnung laden?
+
 ## 5. Phase 3 — DEATH (ca. 0.5 bis 1 Woche)
 
 Zuerst Spalten, Eindeutigkeit je `persnr` und Datumshaltbarkeit von `totenschein` erheben (ist noch

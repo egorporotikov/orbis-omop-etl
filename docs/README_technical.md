@@ -759,6 +759,52 @@ load gate is still closed because no `visit_detail_concept_id` /
 F7); with no approval supplied, every candidate stays `pending_validation` and
 the runner refuses to write.
 
+## ORBIS organization structure measurement for CARE_SITE (2026-12-18)
+
+Measured with read-only transactions over the full `orbis` schema, aggregate queries only; no row
+values, no patient identifiers, and no DDL. Method: reflect the schema metadata, then compare the
+`fall_aufenthalt` organization key columns against the candidate master tables at distinct-value
+level, and count bridge-table links.
+
+Candidate master tables in `orbis` (112 tables total): `orgaebene` (9,843 rows, primary key
+`oebeneid`, 20 distinct `orgatype` values, 8,762 rows with an open `gueltigbis`), `orga_struk`
+(13,753 rows, hierarchy), `orga_otyp` (2,548 rows, type assignment), `fachabteilung` (134 rows,
+primary key `fachabtid`), and the bridge table `oebene_fach` (598 rows, columns `ofa_oebeneid` and
+`fachabtid`).
+
+`fall_aufenthalt` holds 19,097,135 rows and four INTEGER organization keys:
+
+| Source column | Non-null rows | Share | Distinct values | Distinct matched in `orgaebene.oebeneid` | Distinct matched in `fachabteilung.fachabtid` |
+| --- | --- | --- | --- | --- | --- |
+| `oebeneid_department` | 14,494,138 | 75.9 % | 354 | 354 (100 %) | 0 |
+| `oebeneid_station` | 7,967,171 | 41.7 % | 128 | 128 (100 %) | 0 |
+| `oebeneid_bed` | 4,385,827 | 23.0 % | 4,887 | 4,887 (100 %) | 0 |
+| `oebeneid_room` | 4,473,445 | 23.4 % | 1,402 | 1,402 (100 %) | 0 |
+
+Consequences for the CARE_SITE design:
+
+- `fachabteilung` is not addressable from attendance rows; the original roadmap assumption that
+  `oebeneid_department` keys `fachabteilung.fachabtid` is falsified by measurement. `orgaebene` is
+  the only valid key target, and it resolves every distinct value of all four columns.
+- `fachabteilung` is reachable only through `oebene_fach`, and only for 90 of the 354 department
+  values (25.4 %); station, bed, and room values have no link at all. Each organization unit carries
+  at most one department link (0 units with more than one). `fachabteilung.ik_nr` is null in all 134
+  rows, so no institutional key is available for external identification.
+- `orgaebene.oebeneid` is unique per row and ranges from -400 to 40,932 (5 negative rows), so it fits
+  the signed 32-bit target range and can serve directly as a deterministic, run-independent
+  `care_site_id`.
+- `oebeneid_department` mixes three different `orgatype` levels (206, 84, and 64 distinct values), so
+  "department" is not a single organization level and the level selection needs an owner decision.
+- `orgaebene.betriebsstellenid` has only 2 distinct values across 9,843 rows and cannot provide
+  ORGANIZATION granularity.
+- `oebenename` and `oebenekurz` are populated for all 9,843 rows with 5,777 distinct names, so names
+  are usable as `care_site_name` but never as a key.
+
+Status: measurement recorded, no CARE_SITE extraction, transformation, validation, loader, or
+runner exists yet (only `care_site_id` placeholders that are always null in PERSON,
+VISIT_OCCURRENCE, and VISIT_DETAIL). The remaining level-selection and concept questions are tracked
+as F4 in `docs/roadmap_6_tables.md` and are not decided by this repository.
+
 ## Automatic ORBIS catalog binding discovery
 
 Run the aggregate-only metadata and vocabulary check from the repository root:
