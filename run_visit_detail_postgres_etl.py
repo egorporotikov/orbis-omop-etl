@@ -21,8 +21,11 @@ from load.visit_detail_load import VisitDetailLoadResult, load_visit_detail
 from reporting.visit_detail_report import log_visit_detail_quality_diagnostics
 from shared.vocabulary import ConceptLookup, VocabularyRepository
 from transform.visit_detail_transform import (
+    CARE_SITE_ORG_COLUMNS,
+    CARE_SITE_RULE_NONE,
     OMOP_VISIT_DETAIL_COLUMNS,
     VISIT_DETAIL_SOURCE_COLUMNS,
+    resolve_care_site_rule,
     transform_visit_detail_candidates,
 )
 from transform.visit_occurrence_transform import (
@@ -59,6 +62,7 @@ def _run_visit_detail_pipeline(
     batch_size: int,
     row_limit: int | None,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
+    care_site_rule: str = CARE_SITE_RULE_NONE,
     fall_ids: list[int] | None = None,
     detail_ids: list[int] | None = None,
     attendance_records: pd.DataFrame | None = None,
@@ -100,7 +104,10 @@ def _run_visit_detail_pipeline(
         parent_quality,
         attendance_records,
     )
-    candidates = transform_visit_detail_candidates(source_records)
+    candidates = transform_visit_detail_candidates(
+        source_records,
+        care_site_rule=care_site_rule,
+    )
     vocabulary_repository = VocabularyRepository(engine, schema=target_schema)
     concept_lookup = ConceptLookup(vocabulary_repository)
     load_ready, pending, quality_records = validate_visit_detail_candidates(
@@ -118,6 +125,7 @@ def run_visit_detail_postgres_etl(
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
+    care_site_rule: str = CARE_SITE_RULE_NONE,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Validate detail intervals against in-memory transformed parent visits."""
     _, _, load_ready, pending, quality_records = _run_visit_detail_pipeline(
@@ -127,6 +135,7 @@ def run_visit_detail_postgres_etl(
         batch_size=batch_size,
         row_limit=row_limit,
         approved_concepts=approved_concepts,
+        care_site_rule=care_site_rule,
     )
     return load_ready, pending, quality_records
 
@@ -162,6 +171,7 @@ def run_visit_detail_end_to_end_dry_run(
     target_schema: str = "dev_omop",
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
+    care_site_rule: str = CARE_SITE_RULE_NONE,
 ) -> VisitDetailPostgresLoadResult:
     """Resolve one selected attendance row and check target references without writing."""
     _validate_single_detail_id(visit_detail_id)
@@ -192,6 +202,7 @@ def run_visit_detail_end_to_end_dry_run(
         batch_size=batch_size,
         row_limit=1,
         approved_concepts=approved_concepts,
+        care_site_rule=care_site_rule,
         fall_ids=[fall_id],
         detail_ids=[visit_detail_id],
         attendance_records=attendance,
@@ -218,6 +229,7 @@ def run_visit_detail_single_load(
     target_schema: str = "dev_omop",
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
+    care_site_rule: str = CARE_SITE_RULE_NONE,
 ) -> VisitDetailPostgresLoadResult:
     """Load exactly one selected attendance row after explicit authorization."""
     _validate_single_detail_id(visit_detail_id)
@@ -250,6 +262,7 @@ def run_visit_detail_single_load(
         batch_size=batch_size,
         row_limit=1,
         approved_concepts=approved_concepts,
+        care_site_rule=care_site_rule,
         fall_ids=[fall_id],
         detail_ids=[visit_detail_id],
         attendance_records=attendance,
@@ -327,6 +340,8 @@ def _attach_transformed_parents(
                 "visit_occurrence_id": (
                     parent["visit_occurrence_id"] if parent is not None else pd.NA
                 ),
+                "oebeneid_station": attendance.get("oebeneid_station", pd.NA),
+                "oebeneid_department": attendance.get("oebeneid_department", pd.NA),
                 "parent_status": parent_status,
                 "parent_person_id": parent["person_id"] if parent is not None else pd.NA,
                 "parent_visit_start_datetime": (
@@ -337,7 +352,10 @@ def _attach_transformed_parents(
                 ),
             }
         )
-    return pd.DataFrame(source_records, columns=VISIT_DETAIL_SOURCE_COLUMNS)
+    return pd.DataFrame(
+        source_records,
+        columns=(*VISIT_DETAIL_SOURCE_COLUMNS, *CARE_SITE_ORG_COLUMNS),
+    )
 
 
 def _build_approved_concepts(
@@ -419,6 +437,14 @@ def main() -> int:
         "--approved-provenance",
         help="Provenance reference for the approved concept pair.",
     )
+    parser.add_argument(
+        "--care-site-rule",
+        default=CARE_SITE_RULE_NONE,
+        help=(
+            "Organization level for care_site_id: none (default), station, department, "
+            "or station_then_department. Unresolvable units stay null."
+        ),
+    )
     args = parser.parse_args()
     if args.execute and not args.authorize_single_visit_detail_load:
         parser.error("--execute requires --authorize-single-visit-detail-load")
@@ -431,6 +457,10 @@ def main() -> int:
     if args.visit_detail_id is not None and args.row_limit != 1:
         parser.error("--visit-detail-id requires --row-limit 1")
     approved_concepts = _build_approved_concepts(args, parser)
+    try:
+        care_site_rule = resolve_care_site_rule(args.care_site_rule)
+    except ValueError as exc:
+        parser.error(str(exc))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     engine = None
@@ -447,6 +477,7 @@ def main() -> int:
                     target_schema=settings.target_schema,
                     batch_size=args.batch_size,
                     approved_concepts=approved_concepts,
+                    care_site_rule=care_site_rule,
                 )
                 if args.execute
                 else run_visit_detail_end_to_end_dry_run(
@@ -456,6 +487,7 @@ def main() -> int:
                     target_schema=settings.target_schema,
                     batch_size=args.batch_size,
                     approved_concepts=approved_concepts,
+                    care_site_rule=care_site_rule,
                 )
             )
             LOGGER.info(
@@ -478,6 +510,7 @@ def main() -> int:
             batch_size=args.batch_size,
             row_limit=args.row_limit,
             approved_concepts=approved_concepts,
+            care_site_rule=care_site_rule,
         )
         log_visit_detail_quality_diagnostics(quality_records, LOGGER)
         LOGGER.info(

@@ -833,6 +833,43 @@ VISIT_OCCURRENCE, and VISIT_DETAIL). The remaining questions are tracked in
 `docs/roadmap_6_tables.md`: which organization level a visit should reference, and how to treat the
 missing `organization_id` column. Neither is decided by this repository.
 
+## CARE_SITE reconciliation and the visit-side organization reference
+
+Because the target is already populated, CARE_SITE work is a verification task plus a visit-side
+reference, not a loader. `validation/care_site_validation.py` pins the installed six-column target
+contract (`care_site_id`, `care_site_name`, `place_of_service_concept_id`, `location_id`,
+`care_site_source_value`, `place_of_service_source_value`) and notes that the installed table has no
+`organization_id`, which deviates from CDM v5.4. There is no CARE_SITE loader and `load/` must not
+gain one while the target already contains the full organization structure.
+
+`run_care_site_reconciliation.py` is read-only and aggregate-only. It compares the orga units that
+attendances reference at the selected levels against the target rows and logs counters only:
+
+```powershell
+python run_care_site_reconciliation.py --levels department,station
+```
+
+Measured 2026-12-18 with the default levels: 478 units aligned, 4 units absent from the target
+because they carry a negative `oebeneid`, 0 name mismatches, 0 source-value mismatches, 0 duplicate
+target ids, 0 orphan target rows, and a target population of 9,838 rows with no row lacking an
+`orgaebene` match. The command exits 0 when the scope needs no target change and 2 when it does.
+
+The organization reference in VISIT_DETAIL is opt-in through
+`run_visit_detail_postgres_etl.py --care-site-rule`, defaulting to `none` so existing behaviour is
+unchanged. Accepted values are `station`, `department`, and `station_then_department`; an unknown
+value is rejected instead of guessed. The extractor carries `oebeneid_station` and
+`oebeneid_department`, the transform resolves the id, and unresolvable or negative units stay null
+rather than inventing a reference. `load/visit_detail_load.py` rejects a non-null `care_site_id` that
+is absent from target `CARE_SITE`, so a dangling reference cannot be written. Quality records carry a
+`care_site_unit` label (`rule_off`, `station`, `department`, `unit_absent`, `unit_unusable`) and the
+aggregate report counts each label.
+
+Verified: a read-only aggregate run with `--care-site-rule station_then_department --row-limit 50`
+resolved 50 of 50 rows to a station-level care site with 0 unusable units, while the load gate stayed
+closed (0 load-ready, 50 pending on the unapproved concept pair). VISIT_OCCURRENCE still writes null
+`care_site_id`; choosing the organization level for a visit-level reference is open (F4a), because a
+fall spans several attendances and no rule for picking one is approved.
+
 ## Automatic ORBIS catalog binding discovery
 
 Run the aggregate-only metadata and vocabulary check from the repository root:

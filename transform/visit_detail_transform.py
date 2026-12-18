@@ -5,6 +5,26 @@ from typing import Any
 
 import pandas as pd
 
+from transform.visit_occurrence_transform import is_omop_integer
+
+
+CARE_SITE_RULE_NONE = "none"
+CARE_SITE_RULE_STATION_THEN_DEPARTMENT = "station_then_department"
+CARE_SITE_RULE_STATION = "station"
+CARE_SITE_RULE_DEPARTMENT = "department"
+CARE_SITE_RULES = (
+    CARE_SITE_RULE_NONE,
+    CARE_SITE_RULE_STATION_THEN_DEPARTMENT,
+    CARE_SITE_RULE_STATION,
+    CARE_SITE_RULE_DEPARTMENT,
+)
+CARE_SITE_ORG_COLUMNS = ("oebeneid_station", "oebeneid_department")
+CARE_SITE_UNIT_OFF = "rule_off"
+CARE_SITE_UNIT_STATION = "station"
+CARE_SITE_UNIT_DEPARTMENT = "department"
+CARE_SITE_UNIT_ABSENT = "unit_absent"
+CARE_SITE_UNIT_UNUSABLE = "unit_unusable"
+
 
 OMOP_VISIT_DETAIL_COLUMNS = (
     "visit_detail_id",
@@ -61,6 +81,10 @@ _CANDIDATE_METADATA_COLUMNS = (
     "_end_datetime",
     "_parent_start_datetime",
     "_parent_end_datetime",
+    "_oebeneid_station_integer",
+    "_oebeneid_department_integer",
+    "_care_site_unit",
+    "_care_site_rule",
 )
 
 
@@ -94,8 +118,50 @@ def _source_text(value: Any) -> str | None:
     return str(value)
 
 
-def transform_visit_detail_candidates(source_records: pd.DataFrame) -> pd.DataFrame:
-    """Map each source attendance row to a 19-column candidate plus private metadata."""
+def resolve_care_site_rule(rule: str | None) -> str:
+    """Validate a CARE_SITE level rule; an unknown rule is never guessed."""
+    resolved = CARE_SITE_RULE_NONE if rule is None else str(rule).strip().lower()
+    if resolved not in CARE_SITE_RULES:
+        raise ValueError(
+            "Unknown care_site rule: " + resolved + ". Allowed: "
+            + ", ".join(CARE_SITE_RULES)
+        )
+    return resolved
+
+
+def _resolve_care_site_id(
+    station_id: int | None,
+    department_id: int | None,
+    rule: str,
+) -> tuple[object, str]:
+    """Return the care_site_id candidate plus an aggregate-safe unit label."""
+    if rule == CARE_SITE_RULE_NONE:
+        return pd.NA, CARE_SITE_UNIT_OFF
+    candidates: list[tuple[int | None, str]] = []
+    if rule in {CARE_SITE_RULE_STATION, CARE_SITE_RULE_STATION_THEN_DEPARTMENT}:
+        candidates.append((station_id, CARE_SITE_UNIT_STATION))
+    if rule in {CARE_SITE_RULE_DEPARTMENT, CARE_SITE_RULE_STATION_THEN_DEPARTMENT}:
+        candidates.append((department_id, CARE_SITE_UNIT_DEPARTMENT))
+    for unit_id, unit_label in candidates:
+        if unit_id is None:
+            continue
+        if not is_omop_integer(unit_id) or unit_id < 0:
+            return pd.NA, CARE_SITE_UNIT_UNUSABLE
+        return unit_id, unit_label
+    return pd.NA, CARE_SITE_UNIT_ABSENT
+
+
+def transform_visit_detail_candidates(
+    source_records: pd.DataFrame,
+    care_site_rule: str | None = CARE_SITE_RULE_NONE,
+) -> pd.DataFrame:
+    """Map each source attendance row to a 19-column candidate plus private metadata.
+
+    ``care_site_rule`` selects the organization level that fills ``care_site_id``.
+    It defaults to ``none``, which keeps the column null, and an unresolvable unit
+    stays null instead of inventing a reference.
+    """
+    resolved_rule = resolve_care_site_rule(care_site_rule)
     missing = sorted(set(VISIT_DETAIL_SOURCE_COLUMNS) - set(source_records.columns))
     if missing:
         raise ValueError(
@@ -121,6 +187,13 @@ def transform_visit_detail_candidates(source_records: pd.DataFrame) -> pd.DataFr
             record["parent_visit_start_datetime"]
         )
         parent_end_datetime = _parse_datetime(record["parent_visit_end_datetime"])
+        station_id = _parse_integer(record.get("oebeneid_station"))
+        department_id = _parse_integer(record.get("oebeneid_department"))
+        care_site_id, care_site_unit = _resolve_care_site_id(
+            station_id,
+            department_id,
+            resolved_rule,
+        )
 
         candidates.append(
             {
@@ -137,7 +210,7 @@ def transform_visit_detail_candidates(source_records: pd.DataFrame) -> pd.DataFr
                 "visit_detail_end_datetime": end_datetime,
                 "visit_detail_type_concept_id": pd.NA,
                 "provider_id": pd.NA,
-                "care_site_id": pd.NA,
+                "care_site_id": care_site_id,
                 "visit_detail_source_value": _source_text(record["movementtype"]),
                 "visit_detail_source_concept_id": pd.NA,
                 "admitted_from_concept_id": pd.NA,
@@ -163,6 +236,10 @@ def transform_visit_detail_candidates(source_records: pd.DataFrame) -> pd.DataFr
                 "_end_datetime": end_datetime,
                 "_parent_start_datetime": parent_start_datetime,
                 "_parent_end_datetime": parent_end_datetime,
+                "_oebeneid_station_integer": station_id,
+                "_oebeneid_department_integer": department_id,
+                "_care_site_unit": care_site_unit,
+                "_care_site_rule": resolved_rule,
             }
         )
 

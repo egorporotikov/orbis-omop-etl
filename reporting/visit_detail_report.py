@@ -22,6 +22,11 @@ def summarize_visit_detail_quality(
 
     statuses = quality_records["record_status"]
     issues = quality_records["quality_issues"].astype("string").fillna("")
+    units = (
+        quality_records["care_site_unit"].astype("string").fillna("")
+        if "care_site_unit" in quality_records.columns
+        else pd.Series([""] * len(quality_records), dtype="string")
+    )
     invalid_interval = (
         issues.str.contains("missing attendance", regex=False)
         | issues.str.contains("invalid attendance", regex=False)
@@ -59,6 +64,11 @@ def summarize_visit_detail_quality(
         "incomplete_parent_bounds": int(
             issues.str.contains("dates are incomplete", regex=False).sum()
         ),
+        "care_site_rule_off": int(units.eq("rule_off").sum()),
+        "care_site_from_station": int(units.eq("station").sum()),
+        "care_site_from_department": int(units.eq("department").sum()),
+        "care_site_unit_absent": int(units.eq("unit_absent").sum()),
+        "care_site_unit_unusable": int(units.eq("unit_unusable").sum()),
     }
     grouped_counts = (
         quality_records.groupby(list(DIAGNOSTIC_GROUP_COLUMNS), dropna=False)

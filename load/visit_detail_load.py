@@ -84,11 +84,23 @@ def load_visit_detail(
     if execute:
         with engine.begin() as connection:
             tables = _reflect_target_tables(connection, target_schema)
-            return _process_details(connection, *tables, normalized, execute=True)
+            return _process_details(
+                connection,
+                *tables,
+                normalized,
+                target_schema=target_schema,
+                execute=True,
+            )
 
     with read_only_connection(engine) as connection:
         tables = _reflect_target_tables(connection, target_schema)
-        return _process_details(connection, *tables, normalized, execute=False)
+        return _process_details(
+            connection,
+            *tables,
+            normalized,
+            target_schema=target_schema,
+            execute=False,
+        )
 
 
 def _normalize_visit_detail_dataframe(details: pd.DataFrame) -> pd.DataFrame:
@@ -281,6 +293,7 @@ def _process_details(
     visit_table: Table,
     details: pd.DataFrame,
     *,
+    target_schema: str,
     execute: bool,
 ) -> VisitDetailLoadResult:
     records = details.to_dict(orient="records")
@@ -309,6 +322,30 @@ def _process_details(
             "VISIT_DETAIL references a visit_occurrence_id absent from target "
             "VISIT_OCCURRENCE; load the parent visit first"
         )
+
+    care_site_ids = sorted(
+        {
+            int(record["care_site_id"])
+            for record in records
+            if record["care_site_id"] is not None
+        }
+    )
+    if care_site_ids:
+        care_site_table = Table(
+            "care_site",
+            MetaData(),
+            schema=target_schema,
+            autoload_with=connection,
+        )
+        if "care_site_id" not in care_site_table.columns:
+            raise ValueError("Target CARE_SITE table is missing care_site_id")
+        missing_care_sites = set(care_site_ids) - _find_ids(
+            connection, care_site_table, "care_site_id", care_site_ids
+        )
+        if missing_care_sites:
+            raise ValueError(
+                "VISIT_DETAIL references a care_site_id absent from target CARE_SITE"
+            )
 
     detail_ids = [int(record["visit_detail_id"]) for record in records]
     existing_details = _find_ids(

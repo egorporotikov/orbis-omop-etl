@@ -13,8 +13,8 @@ PowerShell (repo `.venv`, Python 3.14). Commands use backtick continuation, not 
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python -m pytest tests                                # 170 passed, 11 skipped
-python -m unittest discover -s tests -v               # 170 (does NOT see the 11 postgres tests)
+python -m pytest tests                                # 191 passed, 11 skipped
+python -m unittest discover -s tests -v               # 191 (does NOT see the 11 postgres tests)
 python -m pytest tests\test_visit_detail_pipeline.py -v
 python -m unittest tests.test_visit_detail_pipeline -v
 ```
@@ -31,7 +31,8 @@ python -m unittest tests.test_visit_detail_pipeline -v
 ## Database safety (read before touching runners)
 
 `.env` (gitignored) points at a real ORBIS datalake. All `run_*postgres*.py`,
-`run_cross_table_validation.py`, `run_vocabulary_*.py`, `run_orbis_catalog_discovery.py`
+`run_cross_table_validation.py`, `run_care_site_reconciliation.py`, `run_vocabulary_*.py`,
+`run_orbis_catalog_discovery.py`
 and `test_orbis.py` connect to it. The CSV runners (`run_person_csv_etl.py`,
 `run_visit_occurrence_csv_etl.py`) are DB-free — use them to experiment.
 
@@ -80,7 +81,8 @@ Name traps: `run_person_etl.py` only exports source-schema metadata (it is not t
 - Column contracts are the source of truth — change them here, not in runners:
   `validation/person_validation.OMOP_PERSON_COLUMNS` (18),
   `validation/visit_occurrence_validation.OMOP_VISIT_OCCURRENCE_COLUMNS` (17),
-  `validation/visit_detail_validation.OMOP_VISIT_DETAIL_COLUMNS` (19).
+  `validation/visit_detail_validation.OMOP_VISIT_DETAIL_COLUMNS` (19),
+  `validation/care_site_validation.OMOP_CARE_SITE_COLUMNS` (6, installed target shape).
   Note `person_validation.REQUIRED_PERSON_COLUMNS` is only the 5 required non-null IDs, not the
   column contract.
 - `load/visit_detail_load.py` exists (added 18.12.2026) but is verified only by synthetic SQLite
@@ -91,6 +93,21 @@ Name traps: `run_person_etl.py` only exports source-schema metadata (it is not t
   `--approved-detail-concept-id`, `--approved-detail-type-concept-id`, `--approved-by`,
   `--approved-at`, `--approved-provenance` (all five, never inferred). Without them nothing is
   load-ready and `run_visit_detail_single_load` refuses to write.
+- `run_visit_detail_postgres_etl.py --care-site-rule` (default `none`) selects the orga level that
+  fills `care_site_id`: `station`, `department`, or `station_then_department`. Unresolvable or
+  negative units stay null instead of inventing a reference, and the loader rejects a non-null
+  `care_site_id` that is absent from target `CARE_SITE`.
+
+## CARE_SITE status
+
+`dev_omop.care_site` is already populated (9,838 rows) and matches `orbis.orgaebene` exactly:
+`care_site_id` = `oebeneid`, `care_site_name` = `oebenename`, `care_site_source_value` =
+`oebenekurz`, with `place_of_service_concept_id` and `location_id` null. `validation/care_site_validation.py`
+documents the installed 6-column contract — the installed table has **no** `organization_id`, so it
+deviates from CDM v5.4. There is deliberately no CARE_SITE loader or insert path: `load/` must not
+grow one until the target content changes, because the reconciliation already proves the target is
+complete for the department/station scope. Use `run_care_site_reconciliation.py` (read-only,
+aggregate-only) to re-verify; it exits 2 when the scope needs attention.
 
 ## Tests
 

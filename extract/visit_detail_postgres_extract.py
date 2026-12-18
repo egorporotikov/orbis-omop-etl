@@ -22,6 +22,8 @@ VISIT_DETAIL_EXTRACT_COLUMNS = (
     "staytypeid",
     "beginn",
     "ende",
+    "oebeneid_station",
+    "oebeneid_department",
 )
 
 
@@ -77,6 +79,8 @@ def extract_visit_detail_postgres(
                 fall_aufenthalt.c.staytypeid,
                 fall_aufenthalt.c.beginn,
                 fall_aufenthalt.c.ende,
+                fall_aufenthalt.c.oebeneid_station,
+                fall_aufenthalt.c.oebeneid_department,
             )
             .where(*conditions)
             .order_by(

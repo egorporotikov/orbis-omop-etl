@@ -183,6 +183,23 @@ Daraus folgt für Phase 2:
 Neue offene Entscheidungen: F4a, welche Orga-Ebene ein Besuch referenziert (Empfehlung: Station,
 sonst Department, sonst null), und F4b, wie mit der fehlenden Spalte `organization_id` umzugehen ist.
 
+### Stand 18.12.2026 (Phase 2, Umsetzung)
+
+- `validation/care_site_validation.py` hält die installierte Sechs-Spalten-Form von `care_site` fest
+  und beschreibt die Abweichung von CDM v5.4 (kein `organization_id`). Ein CARE_SITE-Loader wurde
+  bewusst nicht gebaut, weil der Zielbestand die Orga-Struktur schon vollständig enthält.
+- `run_care_site_reconciliation.py` (read-only, nur Aggregate, Exit 0 bei passendem Bestand, Exit 2
+  bei Aufmerksamkeit) prüft die von Anwesenheiten referenzierten Einheiten gegen das Ziel. Gemessener
+  Lauf über Department und Station: 478 stimmend, 4 fehlende mit negativem Schlüssel, 0 Namens- und
+  0 Quelltext-Abweichungen, 0 doppelte Ziel-IDs, 0 Zielzeilen ohne `orgaebene`-Treffer.
+- `--care-site-rule` ergänzt `run_visit_detail_postgres_etl.py` (Standard `none`, also
+  unverändertes Verhalten; sonst `station`, `department`, `station_then_department`). Nicht
+  auflösbare und negative Einheiten bleiben null, und `load/visit_detail_load.py` lehnt eine
+  `care_site_id` ab, die in der Ziel-CARE_SITE fehlt. Die Qualitätsberichte zählen die Belegung je
+  Stufe. Read-only verifiziert: 50 von 50 Zeilen einer Station zugeordnet, Last-Gate weiter zu.
+- Offen: F4a für VISIT_OCCURRENCE (ein Fall umfasst mehrere Anwesenheiten, die Auswahlregel ist nicht
+  freigegeben) und F4b zur fehlenden Spalte `organization_id`.
+
 ## 5. Phase 3 — DEATH (ca. 0.5 bis 1 Woche)
 
 Zuerst Spalten, Eindeutigkeit je `persnr` und Datumshaltbarkeit von `totenschein` erheben (ist noch

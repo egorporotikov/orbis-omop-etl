@@ -20,6 +20,7 @@ QUALITY_RECORD_COLUMNS = (
     "record_number",
     "record_status",
     "quality_issues",
+    "care_site_unit",
 )
 
 _REQUIRED_METADATA_COLUMNS = (
@@ -39,6 +40,7 @@ _REQUIRED_METADATA_COLUMNS = (
     "_end_datetime",
     "_parent_start_datetime",
     "_parent_end_datetime",
+    "_care_site_unit",
 )
 
 
@@ -364,6 +366,7 @@ def validate_visit_detail_candidates(
                 "record_number": candidate["_source_record_number"],
                 "record_status": record_status,
                 "quality_issues": "; ".join(issues + pending_reasons),
+                "care_site_unit": candidate["_care_site_unit"],
             }
         )
 

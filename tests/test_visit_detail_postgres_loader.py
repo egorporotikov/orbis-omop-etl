@@ -170,6 +170,19 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             Column("staytypeid", Integer, nullable=False),
             Column("beginn", DateTime, nullable=False),
             Column("ende", DateTime),
+            Column("oebeneid_station", Integer),
+            Column("oebeneid_department", Integer),
+            schema="main",
+        )
+        self.care_site = Table(
+            "care_site",
+            metadata,
+            Column("care_site_id", Integer, primary_key=True),
+            Column("care_site_name", String),
+            Column("place_of_service_concept_id", Integer),
+            Column("location_id", Integer),
+            Column("care_site_source_value", String),
+            Column("place_of_service_source_value", String),
             schema="main",
         )
         metadata.create_all(self.engine)
@@ -242,6 +255,7 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
         parent_id: int = 2001,
         start: datetime = datetime(2024, 3, 1, 9),
         end: datetime | None = datetime(2024, 3, 1, 15),
+        care_site_id: int | None = None,
     ) -> dict[str, object]:
         return {
             "visit_detail_id": detail_id,
@@ -253,7 +267,7 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             "visit_detail_end_datetime": end,
             "visit_detail_type_concept_id": 32817,
             "provider_id": None,
-            "care_site_id": None,
+            "care_site_id": care_site_id,
             "visit_detail_source_value": f"synthetic-{detail_id}",
             "visit_detail_source_concept_id": 0,
             "admitted_from_concept_id": 0,
@@ -424,7 +438,11 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             ).scalar_one()
         self.assertEqual(source_value, "synthetic-3001")
 
-    def _seed_source(self) -> None:
+    def _seed_source(
+        self,
+        station_id: int | None = 7001,
+        department_id: int | None = 6001,
+    ) -> None:
         with self.engine.begin() as connection:
             connection.execute(
                 self.fall.insert().values(
@@ -450,7 +468,26 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
                     staytypeid=11,
                     beginn=datetime(2024, 3, 1, 9),
                     ende=datetime(2024, 3, 1, 15),
+                    oebeneid_station=station_id,
+                    oebeneid_department=department_id,
                 )
+            )
+
+    def _seed_care_site(self, *care_site_ids: int) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                self.care_site.insert(),
+                [
+                    {
+                        "care_site_id": care_site_id,
+                        "care_site_name": f"synthetic-site-{care_site_id}",
+                        "place_of_service_concept_id": None,
+                        "location_id": None,
+                        "care_site_source_value": f"SITE{care_site_id}",
+                        "place_of_service_source_value": None,
+                    }
+                    for care_site_id in care_site_ids
+                ],
             )
 
     def test_single_detail_runner_dry_run_without_approval_is_pending(self) -> None:
@@ -533,6 +570,82 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
         self.assertEqual(result.pending_details, 0)
         self.assertEqual(result.load_result.loaded_rows, 1)
         self.assertEqual(self._target_ids(), [3001])
+
+
+    def test_care_site_reference_must_exist_in_target(self) -> None:
+        self._load_parent()
+        with self.assertRaisesRegex(ValueError, "absent from target CARE_SITE"):
+            self._load(self._detail_row(care_site_id=9999))
+        self.assertEqual(self._target_ids(), [])
+
+    def test_existing_care_site_reference_is_loaded(self) -> None:
+        self._load_parent()
+        self._seed_care_site(7001)
+        result = self._load(self._detail_row(care_site_id=7001), execute=True)
+
+        self.assertEqual(result.loaded_rows, 1)
+        with self.engine.connect() as connection:
+            inserted = connection.execute(select(self.detail)).mappings().one()
+        self.assertEqual(inserted["care_site_id"], 7001)
+
+    def test_runner_resolves_care_site_rule_against_target(self) -> None:
+        self._seed_source()
+        self._load_parent()
+        with self.assertRaisesRegex(ValueError, "absent from target CARE_SITE"):
+            run_visit_detail_single_load(
+                self.engine,
+                3001,
+                authorized=True,
+                source_schema="main",
+                target_schema="main",
+                approved_concepts=DETAIL_CONCEPTS,
+                care_site_rule="station_then_department",
+            )
+        self.assertEqual(self._target_ids(), [])
+
+        self._seed_care_site(7001, 6001)
+        dry_run = run_visit_detail_end_to_end_dry_run(
+            self.engine,
+            3001,
+            source_schema="main",
+            target_schema="main",
+            approved_concepts=DETAIL_CONCEPTS,
+            care_site_rule="station_then_department",
+        )
+        self.assertEqual(dry_run.valid_details, 1)
+        self.assertEqual(dry_run.load_result.input_rows, 1)
+        self.assertEqual(self._target_ids(), [])
+
+        loaded = run_visit_detail_single_load(
+            self.engine,
+            3001,
+            authorized=True,
+            source_schema="main",
+            target_schema="main",
+            approved_concepts=DETAIL_CONCEPTS,
+            care_site_rule="station_then_department",
+        )
+        self.assertEqual(loaded.load_result.loaded_rows, 1)
+        with self.engine.connect() as connection:
+            inserted = connection.execute(select(self.detail)).mappings().one()
+        self.assertEqual(inserted["care_site_id"], 7001)
+
+    def test_runner_keeps_care_site_null_when_rule_is_off(self) -> None:
+        self._seed_source()
+        self._load_parent()
+        loaded = run_visit_detail_single_load(
+            self.engine,
+            3001,
+            authorized=True,
+            source_schema="main",
+            target_schema="main",
+            approved_concepts=DETAIL_CONCEPTS,
+        )
+
+        self.assertEqual(loaded.load_result.loaded_rows, 1)
+        with self.engine.connect() as connection:
+            inserted = connection.execute(select(self.detail)).mappings().one()
+        self.assertIsNone(inserted["care_site_id"])
 
 
 if __name__ == "__main__":

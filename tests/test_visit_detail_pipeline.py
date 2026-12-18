@@ -37,6 +37,8 @@ def _source_record(**overrides: object) -> dict[str, object]:
         "parent_person_id": 501,
         "parent_visit_start_datetime": datetime(2020, 1, 1, 8, 0),
         "parent_visit_end_datetime": datetime(2020, 1, 5, 12, 0),
+        "oebeneid_station": 7001,
+        "oebeneid_department": 6001,
     }
     record.update(overrides)
     return record
@@ -62,6 +64,66 @@ class VisitDetailPipelineTests(unittest.TestCase):
         )
         self.assertEqual(quality.iloc[0]["record_status"], "pending_validation")
         self.assertIn("concept mappings are not approved", quality.iloc[0]["quality_issues"])
+
+    def test_care_site_rule_defaults_to_null_reference(self) -> None:
+        candidates = transform_visit_detail_candidates(pd.DataFrame([_source_record()]))
+
+        self.assertTrue(pd.isna(candidates.iloc[0]["care_site_id"]))
+        self.assertEqual(candidates.iloc[0]["_care_site_unit"], "rule_off")
+
+    def test_care_site_rule_prefers_station_then_department(self) -> None:
+        station = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record()]),
+            care_site_rule="station_then_department",
+        )
+        department_only = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record(oebeneid_station=None)]),
+            care_site_rule="station_then_department",
+        )
+        department = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record()]),
+            care_site_rule="department",
+        )
+
+        self.assertEqual(station.iloc[0]["care_site_id"], 7001)
+        self.assertEqual(station.iloc[0]["_care_site_unit"], "station")
+        self.assertEqual(department_only.iloc[0]["care_site_id"], 6001)
+        self.assertEqual(department_only.iloc[0]["_care_site_unit"], "department")
+        self.assertEqual(department.iloc[0]["care_site_id"], 6001)
+
+    def test_unresolvable_care_site_units_stay_null(self) -> None:
+        absent = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record(oebeneid_station=None, oebeneid_department=None)]),
+            care_site_rule="station_then_department",
+        )
+        negative = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record(oebeneid_station=-400)]),
+            care_site_rule="station",
+        )
+
+        self.assertTrue(pd.isna(absent.iloc[0]["care_site_id"]))
+        self.assertEqual(absent.iloc[0]["_care_site_unit"], "unit_absent")
+        self.assertTrue(pd.isna(negative.iloc[0]["care_site_id"]))
+        self.assertEqual(negative.iloc[0]["_care_site_unit"], "unit_unusable")
+
+    def test_unknown_care_site_rule_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unknown care_site rule"):
+            transform_visit_detail_candidates(
+                pd.DataFrame([_source_record()]),
+                care_site_rule="ward",
+            )
+
+    def test_care_site_unit_reaches_quality_metrics(self) -> None:
+        candidates = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record()]),
+            care_site_rule="station",
+        )
+        _, _, quality = validate_visit_detail_candidates(candidates)
+        metrics, _ = summarize_visit_detail_quality(quality)
+
+        self.assertEqual(quality.iloc[0]["care_site_unit"], "station")
+        self.assertEqual(metrics["care_site_from_station"], 1)
+        self.assertEqual(metrics["care_site_rule_off"], 0)
 
     def test_invalid_parent_and_interval_records_are_rejected(self) -> None:
         records = [
@@ -267,6 +329,8 @@ class VisitDetailPipelineTests(unittest.TestCase):
             Column("staytypeid", Integer),
             Column("beginn", DateTime),
             Column("ende", DateTime),
+            Column("oebeneid_station", Integer),
+            Column("oebeneid_department", Integer),
         )
         metadata.create_all(engine)
 
