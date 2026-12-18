@@ -135,8 +135,10 @@ stay `pending` and do not drive transformation.
 shared `ConceptLookup` to check concepts 9201 (Inpatient Visit), 9202
 (Outpatient Visit), and 32817 (EHR) for existence, name, vocabulary, domain,
 standard status, invalid reason, validity dates, and installed vocabulary
-version. The configuration records versions as `UNVERIFIED`; a live installed
-version was not available for this review. A failed or unverified check must
+version. The configuration records versions as `UNVERIFIED`; the installed versions
+were measured on 2026-12-18 (`Visit 20211216`, `Type Concept 20260202`, see the
+VISIT_DETAIL mapping shadow section) but were deliberately not pinned, because pinning
+is a reviewer act and is listed as an open condition. A failed or unverified check must
 remain unresolved. Mapping approval requires source-owner confirmation of the
 catalog binding (recorded on 2026-12-18), vocabulary-version verification, and
 clinical approval; the two remaining conditions are unmet, so no mapping is
@@ -157,6 +159,11 @@ case restores a pending binding and confirms the resolver still returns
 `catalog_field_binding_pending_review` without querying the catalog.
 These are synthetic test results, not production-data measurements. Neither
 the transformer nor the PostgreSQL load path is changed by shadow comparison.
+Since 2026-12-18 the same function is also runnable against the real schemas
+through `run_visit_occurrence_postgres_etl.py --mapping-shadow`, which is
+aggregate-only and is rejected together with `--execute`,
+`--authorize-single-visit-load` and `--visit-id`; its live measurements are
+reported in "Catalog binding consolidation, 2026-12-18".
 
 Identifiers are normalized as signed 32-bit OMOP integers, so leading zeroes
 are treated as padding; the raw `fallid` text is retained in
@@ -247,7 +254,8 @@ rows. All catalog and vocabulary access is read-only.
 
 - Confirm the source-field binding and code interpretation for each use of catalog 13060, including the distinction between `natperson.sex` and `natperson.geschlecht`.
 - Resolved on 2026-12-18: `ORBIS.fall_status.fallstatus` is bound to catalog 85656 with `lid` as both the input and the local-mapping key, confirmed by the project user; see the 2026-12-18 binding probe below for the aggregate evidence and `mappings/visit_occurrence_mapping.json` for the recorded provenance. The `dbuid` alternative was excluded by measurement, not assumption.
-- Confirm the movement field bound to catalog 12511 and whether its source values correspond to `dbuid`, `lid`, or `cc`.
+- Resolved on 2026-12-18: `ORBIS.fall_aufenthalt.movementtype` is bound to catalog 12511 with `dbuid` as both the input and the local-mapping key, confirmed by the project user; see "VISIT_DETAIL movementtype binding recorded, 2026-12-18" below. `movementtypebegin` and `movementtypeend` matched neither key on 2026-12-17 and are not treated as catalog-bound.
+- Still open: whether `ORBIS.fall_aufenthalt.staytypeid` is bound to catalog 85656 (technically validated through `lid`, corroborated by `medicalcasestate` through `dbuid`, but 85656 is already the confirmed catalog of `fall_status.fallstatus`), and whether `medicalcasestate` is a declared catalog column at all.
 - Confirm ORBIS language codes and pin the approved OMOP vocabulary version in each local mapping.
 - Add reviewed local mappings only after source semantics, target domain, and clinical meaning are approved. No source-to-target mapping is inferred from catalog descriptions alone.
 
@@ -759,6 +767,286 @@ load gate is still closed because no `visit_detail_concept_id` /
 F7); with no approval supplied, every candidate stays `pending_validation` and
 the runner refuses to write.
 
+## VISIT_DETAIL vocabulary mapping shadow (2026-12-18)
+
+The VISIT_DETAIL pipeline now reuses the shared vocabulary/mapping engine instead of
+growing a second one. Three files carry the integration:
+
+- [`mappings/visit_detail_mapping.json`](../mappings/visit_detail_mapping.json) - the
+  configuration contract: source fields, candidate catalogs with binding status,
+  reviewed-mapping records, deliberately target-less pending candidates, and the two
+  concept roles the approval adapter needs.
+- `shared/vocabulary/visit_detail_contract.py` - pure configuration validation (no
+  database). It rejects an unknown catalog id, a `verified` binding without both code
+  fields and provenance, a pending candidate that carries a target concept, a mapping
+  that targets an unconfigured concept, and a concept-role set that is not exactly
+  `visit_detail_concept_id` plus `visit_detail_type_concept_id`.
+- `shared/visit_detail_mapping.py` - loads that configuration, builds the shared
+  `OrbisCatalogResolver` with only the configured bindings, summarizes a batch of
+  already-transformed candidates into aggregate statuses, and provides the strictly
+  gated approval adapter. Every catalog read goes through
+  `extract.postgres_utils.read_only_connection`.
+
+`run_visit_detail_postgres_etl.py` gained a read-only, opt-in shadow report. It
+observes the transformed candidates before validation through a new `shadow_observer`
+callback, so the transformer, validator, and loader behaviour is byte-identical when
+the flag is absent:
+
+```powershell
+python run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 5
+```
+
+The flag is refused together with `--execute` and with `--visit-detail-id`, and the
+report contains aggregate statuses only - no source values, no identifiers, no labels.
+Verified 2026-12-18 on the real datalake with `--row-limit 5`: exit code 0, both
+source fields reported as `pending_review`,
+`applied_to_transformation=false`, `approval_gate_bypassed=false`,
+adapter `activatable=false`, and the unchanged pipeline result (0 load-ready, 5
+pending). Target counts were re-checked read-only afterwards and are unchanged:
+`person` 1,640,060, `visit_occurrence` 1, `visit_detail` 0, `care_site` 9,838.
+
+Measured catalog evidence behind the two pending bindings (read-only, aggregates, full
+population, no row values):
+
+| Source field | Candidate catalog | Observed key correspondence | Binding status |
+|---|---|---|---|
+| `ORBIS.fall_aufenthalt.movementtype` | 12511 | exactly 1 of all catalogs has any `dbuid` overlap with the source codes, 0 catalogs via `lid` or `cc`; documented 2026-12-17 comparison: 19,092,516 rows / 4 codes, 100 % `dbuid`, 0 % `lid` | `pending` |
+| `ORBIS.fall_aufenthalt.staytypeid` | 85656 | all 6 distinct codes and 19,097,135 / 19,097,135 non-null rows (100 %) correspond to 85656 `lid` values, 0 via `dbuid` or `cc`; the same codes also occur in 963 other catalogs | `pending` |
+
+Neither correspondence is treated as a binding. `discover_catalog_binding()` still
+returns `pending_review` / `ambiguous` / confidence `none` for `movementtype` because
+no column comment, foreign key, or other structured metadata declares the relationship,
+and `staytypeid` conflicts with the already user-confirmed use of catalog 85656 for
+`ORBIS.fall_status.fallstatus`, while catalog 85665 uses code 13 for `halbstationaer`.
+Key coverage is value correspondence only, so both bindings stay `pending` and the
+resolver refuses to read `v_catalog_lang` for them. *(Status at this measurement; later
+the same day the project user confirmed `movementtype`, which is now `verified` — see
+"Catalog binding consolidation (2026-12-18)" at the end of this document.)*
+
+No target concept is invented. `visit_detail_concept_id` has two pending candidates
+with `target_concept_id: null` (`movementtype=157114`, `staytypeid=11`), because
+choosing a Visit-domain concept with an approved parent/child hierarchy is roadmap item
+F1. The only reviewed-mapping record is the `visit_detail_type_concept_id` candidate
+32817 (EHR), kept `pending` with no `reviewed_by` / `reviewed_at`, which is precisely
+the reuse decision `docs/visit_detail_mapping_specification_v1.md` section 7 demands.
+
+Installed vocabulary versions were measured on 2026-12-18: `Visit 20211216` and
+`Type Concept 20260202`; concepts 9201, 9202 and 9203 are installed standard `Visit`
+concepts (valid 1970-01-01..2099-12-31) and 32817 is an installed standard
+`Type Concept` concept (valid 2020-08-20..2099-12-31). The configuration nevertheless
+keeps `vocabulary_version: "UNVERIFIED"` - pinning a version is a reviewer act and the
+repo records it as an open item; the measurement is documented here so a reviewer can
+pin it. The approval adapter therefore reports `activatable: false` with the blockers
+`catalog_binding_not_verified`, `local_mapping_missing`, `mapping_not_approved`,
+`reviewer_identity_missing`, `vocabulary_version_unverified`, and it raises rather than
+returning a partial approval.
+
+Status: implemented and verified with `tests/test_visit_detail_mapping.py` (39 tests,
+synthetic fixtures and in-memory SQLite only), covering verified versus pending
+bindings, missing bindings, unknown and invalid codes, unapproved and ambiguous local
+mappings, invalid / non-standard / wrong-domain / expired / version-mismatched target
+concepts, adapter refusals, and the CLI guard rails. The shadow path has never written
+and cannot write.
+
+### Mapping review evidence, 2026-12-18 (read-only, aggregates only)
+
+Structured metadata first: `fall_aufenthalt.movementtype`, `movementtypebegin`,
+`movementtypeend` and `staytypeid` are all nullable integers with an **empty column
+comment**, and `fall_aufenthalt` declares **no foreign keys at all**. Nothing in the
+source schema declares a catalog for any of these columns, which is exactly the
+condition automated discovery refuses to override.
+
+`ORBIS.fall_aufenthalt.movementtype` versus catalog 12511:
+
+| Observed code | Rows | 12511 `dbuid` | 12511 `lid` | Catalog label |
+|---:|---:|---|---|---|
+| 157114 | 11,712,084 | match | enum name, not the code | Anwesenheit (`ATTENDANCE`) |
+| 12516 | 5,633,604 | match | enum name, not the code | Aufnahme (`ADMISSION`) |
+| 12515 | 1,725,290 | match | enum name, not the code | Entlassung (`DISCHARGE`) |
+| 157115 | 26,157 | match | enum name, not the code | Abwesenheit (`ABSENCE`) |
+
+Catalog 12511 has 8 entries, `dbuid` holds the numeric codes, `lid` holds the enum
+names, and `cc` is null in all 8 rows; 4 of the 8 entries are never used by the source.
+Cross-catalog test over `v_catalog_lang` **and** `catalogdef`: `dbuid` overlaps the
+source codes in exactly **1** catalog, `lid` in **0**, `cc` in **0**. Coverage is
+19,097,135 / 19,097,135 rows and 4 / 4 codes through `dbuid`. This is the strongest
+key evidence in the project, and it is still not a declared binding, so
+`movementtype` stays `pending` with `input_code_field: dbuid` and
+`mapping_code_field: null`.
+
+`ORBIS.fall_aufenthalt.staytypeid`: 6 distinct codes (11: 9,822,648 rows; 1: 7,887,447;
+10: 833,486; 13: 259,426; 12: 251,882; 20: 42,246). Catalog 85656 was **not assumed** —
+it was measured and re-ranked against every catalog: 0 catalogs match these codes via
+`dbuid`, 0 via `cc`, and 953 via `lid` in `v_catalog_lang` (963 in `catalogdef`);
+**43** catalogs cover all 6 codes through `lid`. Label fingerprinting over those 43
+catalogs leaves exactly one with stay-type semantics, 85656:
+
+| 85656 `lid` | `dbuid` | shorttext | longtext | used by `staytypeid` |
+|---:|---:|---|---|---|
+| 0 | 85660 | neut | neutral | no |
+| 1 | 85663 | amb | ambulant | yes |
+| 9 | 167760 | not | Notfall | no |
+| 10 | 85661 | vor | vorstationär | yes |
+| 11 | 85658 | stat | stationär | yes |
+| 12 | 85657 | nach | nachstationär | yes |
+| 13 | 85662 | teil | teilstationär | yes |
+| 20 | 85659 | verl | z.Zt. verlegt | yes |
+| 25 | 85664 | bgl | Begleitperson | no |
+
+Two facts keep this pending rather than bound. First, `lid` is not selective: the same
+6 codes appear in hundreds of catalogs, and the other 42 fully covering catalogs carry
+unrelated enumerations (test numbers, doctor titles, French specialties, insurance
+relations, card-reader error codes), so the label fingerprint is an argument for review,
+not a schema declaration. Second, 85656 is already the user-confirmed catalog of
+`ORBIS.fall_status.fallstatus`, and `fall_status.fallstatus` uses **the same 6 values**
+(6 of 6 overlap, 0 missing in 85656 for either column) out of 85656's 9 entries. Whether
+one catalog legitimately serves two columns, or the shared value list is a coincidence of
+code assignment, is a source-owner decision. `staytypeid` therefore stays `pending` with
+`input_code_field: lid` and `mapping_code_field: null`.
+
+Installed-vocabulary candidate space for the two target concepts:
+
+- `visit_detail_concept_id` requires domain `Visit`. The installed vocabulary has 263
+  standard concepts in that domain, but only **20** come from the `Visit` vocabulary;
+  the rest are NUCC (162), CMS Place of Service (52), Medicare Specialty (25) and UB04
+  Typ bill (4) facility/setting concepts. A parent/child hierarchy exists inside the
+  `Visit` vocabulary: under 9201 Inpatient Visit sit 32760 Isolation in inpatient
+  setting (1 level) and 32037 Intensive Care (2 levels); under 9202 Outpatient Visit sit
+  581477 Office Visit, 581479 Ambulatory Rehabilitation Visit, 32693 Health examination
+  and 705159 Ambulatory long COVID clinic. Broader descendants of 9201 are CMS/NUCC
+  facility concepts, which pass a hierarchy check without describing care movements.
+- `visit_detail_type_concept_id` requires domain `Type Concept`: 81 standard concepts
+  out of 3,857. The installed install provides **no mechanism** that ties a type concept
+  to VISIT_DETAIL specifically: `concept_ancestor` contains only 152 Type Concept edges
+  out of 76,438,868 rows (EHR 32817 has exactly one edge, to itself), and no Type Concept
+  has a relationship to any Visit-domain concept. What exists is the `Subsumes`
+  hierarchy in `concept_relationship`: 32817 EHR subsumes 24 narrower standard type
+  concepts, including 32827 EHR encounter record, 32828 EHR episode record, 32829 EHR
+  inpatient note and 32834 EHR outpatient note.
+
+No concept was selected from this candidate space. Selecting one is the clinical
+decision (F1/F7); the measurement only bounds it and records which vocabulary checks a
+reviewer can rely on.
+
+### Additional concept-classification evidence, 2026-12-18 (read-only, aggregates only)
+
+Question: can any other `fall_aufenthalt` attribute support a *clinically meaningful*
+`visit_detail_concept_id`, beyond the stay-type code already in the pipeline? Measured over
+the pipeline scope `movementtype = 157114 AND staytypeid = 11` (**6,400,739 rows /
+1,729,502 falls**), read-only, aggregate queries only, through
+`extract/postgres_utils.read_only_connection` plus `ConceptLookup`, `ConceptMapper` and
+`VocabularyRepository` for the target side.
+
+Field coverage inside the scope:
+
+| Attribute | Rows with value | Share | Notes |
+|---|---:|---:|---|
+| `beginn` **and** `ende` | 6,324,133 | 98.80% | both parseable, same rows |
+| `oebeneid_station` | 6,393,408 | 99.89% | 0 negative sentinels in this scope |
+| `oebeneid_department` | 6,400,385 | 99.99% | 0 negative sentinels |
+| `oebeneid_room` | 3,751,409 | 58.61% | |
+| `oebeneid_bed` | 3,736,675 | 58.38% | |
+| `isplanned` | 6,400,739 | 100% | `1` in only 76,606 rows (1.20%) |
+| `medicalcasestate` | 6,400,739 | 100% | constant `85658` in scope |
+| `changepattern` | 6,400,739 | 100% | 28 bit-string-like values, no labels |
+| `transfer_reason` | 0 | 0% | 100% null in the whole table |
+| `treatment_function` | 0 | 0% | 100% null in the whole table |
+| `accommodationstatus` | 0 | 0% | 100% null in the whole table |
+
+The three columns that would carry the clinical reason for a movement — `transfer_reason`,
+`treatment_function`, `accommodationstatus` — are **entirely unused**, so the reason for a
+location change is not recorded in this table.
+
+`medicalcasestate` is a new, structural finding. It has exactly 6 distinct values in the
+whole table, and those 6 values match `v_catalog_lang.dbuid` of **exactly one catalog:
+85656** (the only dbuid-unique stay-type key found in the project — `staytypeid` itself is
+`lid`-only and matches 953 catalogs). It agrees with `staytypeid` row-for-row, 1:1 across the
+whole table:
+
+| `staytypeid` | `medicalcasestate` (`85656` `dbuid`) | 85656 label | Rows |
+|---:|---:|---|---:|
+| 11 | 85658 | stationär | 9,822,648 |
+| 1 | 85663 | ambulant | 7,887,447 |
+| 10 | 85661 | vorstationär | 833,486 |
+| 13 | 85662 | teilstationär | 259,426 |
+| 12 | 85657 | nachstationär | 251,882 |
+| 20 | 85659 | z.Zt. verlegt | 42,246 |
+
+This does not create a binding (no column comment, no foreign key — `fall_aufenthalt`
+declares none), but it gives a reviewer two independently stored columns that agree, and a
+`dbuid`-unique path into 85656. It also explains the in-scope constant: `medicalcasestate`
+is the 85656 encoding of the same `stationär` value the scope filter already selected.
+
+Organization-side classification was measured, not assumed:
+
+- `orgaebene.orgatype` only marks the **level**, not the clinical category: in this scope
+  every referenced department is `44161` (61 units) and every referenced station is `44147`
+  (126 units). No ICU/ward/isolation split exists in `orgatype`.
+- `orga_otyp` (2,548 rows, 1,111 units, all of them present in `orgaebene`) is the structured
+  per-unit classification and covers **126 / 126 stations and 61 / 61 departments** in scope.
+  Its `otyp_id` matches no catalog (surrogate key); its `orgacharacteristic` resolves through
+  `dbuid` to **exactly one catalog, 43897** (128 entries; 42 of them used by `orga_otyp`;
+  17 distinct characteristics on the in-scope stations, 12 on the in-scope departments).
+- Catalog 43897 is **uninterpretable in this datalake**: all 128 entries have language `de`
+  but `shorttext` **null**, so the only readable text is the machine token in `lid`
+  (`ORGACHARACTERISTICS_33`, `ORGACHARACTERISTICS_50`, …). No clinical meaning can be read
+  out of it here.
+- Even ignoring labels, no characteristic identifies ICU or isolation: for every
+  characteristic the ICU/isolation-named units are a small minority of its units (best case
+  `43934`: 5 keyword-named units out of 30). Nothing is exclusive.
+- `fachabteilung` is unusable for this scope: **0 of the 61 in-scope departments** have a row in
+  `oebene_fach`, and `ik_nr` is null in all 134 `fachabteilung` rows.
+
+Station/department **names** were aggregated for completeness and are explicitly *not*
+binding evidence. Grouping the 126 in-scope stations by name (deduplicated, so the row counts
+sum to the 6,393,408 station rows):
+
+| Name group | Units | Rows | Share |
+|---|---:|---:|---:|
+| generic/anonymous (`NNN - Station X.Y`) | 109 | 4,534,529 | 70.9% |
+| admission/ER-named (`Notaufnahmebereich`, `Aufnahmestation`, `… POINT`, `MK01 - Notaufnahme`) | 6 | 1,581,147 | 24.7% |
+| ICU-named (`(INAKTIV) 043/044/045/207 - Intensivstation …`) | 5 | 83,621 | 1.3% |
+| infection-named (`057 - Infektion 5.7`) | 1 | 45,130 | 0.71% |
+| postnatal (`MK21 - Wochenstation`) | 1 | 135,601 | 2.1% |
+| other specialised (`Stroke`, `Aufwach`, `Schlaflabor`) | 4 | 13,380 | 0.21% |
+
+Note that `Kreißsaal` (159,833 rows) lands in "generic" only because the regex used `ss`
+instead of `ß`. At department level, 21 of 61 units carry `Intensivmedizin` in the name
+(343,608 rows, 5.4% of department rows); **no** in-scope unit name contains `Isolier`,
+`Isolation`, `Überwach`, `Beatmung` or `Intermediate`. Every ICU-named *station* is marked
+`(INAKTIV)`, while ICU is otherwise visible only in *department* names — the two levels do
+not agree, which is itself a reason not to map from names.
+
+Target side, re-checked through the shared helpers (not raw SQL):
+`VocabularyRepository.get_vocabulary_version` => `Visit 20211216`,
+`Type Concept 20260202`; `ConceptLookup.lookup_by_id` + `ConceptMapper.resolve(…,
+target_domain="Visit")` confirm 9201 Inpatient Visit, 32037 Intensive Care, 32760 Isolation
+in inpatient setting, 9202, 9203, 262, 32693, 32759 Home isolation, 33007 Alternate care
+site (ACS) and 722455 Telehealth are all valid, standard (`S`) and already standard
+(`mapped`, no issues) — so any approved detail concept needs no `Maps to` step. The
+decisive negative is that the installed `Visit` vocabulary contains **no concept for an
+ordinary ward stay**: under 9201 the only `Visit`-vocabulary children are 32760 Isolation in
+inpatient setting and 32037 Intensive Care. Roughly 98% of the in-scope rows are ordinary
+station stays and would therefore have *no* specific candidate even if a binding existed.
+
+Missing clinical evidence, i.e. what a reviewer must supply before any
+`visit_detail_concept_id` can be approved:
+
+1. The ORBIS definition of catalog **43897** (labels for `ORGACHARACTERISTICS_<n>`, and
+   whether any characteristic means ICU / normal ward / isolation). Without it the only
+   complete, structured unit classification in the source cannot be used.
+2. Source-owner confirmation of the `staytypeid` ↔ 85656 question, now including whether
+   `medicalcasestate` is the declared 85656 key column.
+3. A clinical decision on the 24.7% of rows sitting on admission/ER-named stations: that is
+   plausibly a VISIT-level question (`262` / `9203`), not a VISIT_DETAIL concept, and it may
+   indicate the visit classification rather than the detail.
+4. A decision on `(INAKTIV)` units and on rows whose only ICU signal is a department name.
+5. ICU/isolation indicators exist outside this table (`cw_auftragbeschreibung.istintensivauftrag`,
+   `fall_drg.s_intensiv_days`) but are outside the current extract; whether to join them is a
+   scope decision, not a mapping decision.
+6. Reviewer identity and a pinned vocabulary version — still absent, so the adapter stays
+   `activatable: false`.
+
 ## ORBIS organization structure measurement for CARE_SITE (2026-12-18)
 
 Measured with read-only transactions over the full `orbis` schema, aggregate queries only; no row
@@ -869,6 +1157,88 @@ resolved 50 of 50 rows to a station-level care site with 0 unusable units, while
 closed (0 load-ready, 50 pending on the unapproved concept pair). VISIT_OCCURRENCE still writes null
 `care_site_id`; choosing the organization level for a visit-level reference is open (F4a), because a
 fall spans several attendances and no rule for picking one is approved.
+
+## Single-command read-only readiness check for all three pipelines (2026-12-18)
+
+`run_all_postgres_etl.py` runs the three production pipelines against **one** engine in dependency
+order (PERSON, VISIT_OCCURRENCE, VISIT_DETAIL) by reusing the existing aggregate read-only paths, so
+every stage goes through `extract/postgres_utils.read_only_connection`. The command exposes no
+`--execute`, no authorization flag and no record-id flag, which means it cannot write, and it does
+not weaken any guard in the individual runners.
+
+```powershell
+python run_all_postgres_etl.py --row-limit 5
+python run_all_postgres_etl.py --stages visit_detail --care-site-rule station_then_department --row-limit 5
+```
+
+`shared/db_engine.database_engine(settings)` is now the only engine lifecycle used by the pipeline
+runners: a context manager that always disposes, including when the body raises. One engine means one
+connection pool and one configuration path, not one transaction — extract and load calls still get
+their own connection, so loader rollback semantics are unchanged. `--stages` accepts any subset and
+always runs it in dependency order; a failing stage is reported and the remaining stages still run,
+so the exit code is 1 only after all selected stages were attempted. The PERSON stage keeps its own
+50-row cap (`MAX_END_TO_END_DRY_RUN_ROWS`) and clamps the requested limit to it.
+
+Stage output is aggregate-only. The VISIT_DETAIL stage distinguishes the clinical approval gate from
+a technical failure: without reviewer-supplied concept ids it reports `approval_pending` and stays
+`ok`. Verified 2026-12-18 with `--row-limit 5`: person `valid_records=5 new_rows_ready=5
+loaded_rows=0 dry_run=True`, visit_occurrence `valid_visits=5 rejected_falls=0`, visit_detail
+`load_ready=0 pending=5 approval_pending`, summary `stages=3 failed=0 writes=0`, exit code 0, and
+target counts unchanged afterwards (`person` 1,640,060, `visit_occurrence` 1, `visit_detail` 0,
+`care_site` 9,838).
+
+## Controlled single-patient end-to-end chain check (2026-12-18)
+
+`run_single_patient_end_to_end.py` walks **one** candidate through the whole chain in dependency
+order and reports whether each step is technically ready, blocked, or missing an approval. It reuses
+the existing single-record dry-run paths (`run_person_postgres_single_patient_load(...,
+execute=False)`, `run_visit_occurrence_end_to_end_dry_run`, `run_visit_detail_end_to_end_dry_run`,
+`extract_target_care_sites`) instead of duplicating transform or load logic, and every read goes
+through `extract/postgres_utils.read_only_connection`. Fixed stage order:
+
+`candidate`, `foreign_keys`, `person`, `visit_occurrence`, `visit_detail`, `care_site`,
+`required_columns`, `concept_mapping`, `approval_blockers`.
+
+Candidate eligibility is fixed in SQL, not filtered after fetching: completed fall
+(`fall.falltyp = 2`, `fall.entldat` set, an existing `fall_status.fallstatus = 11`), an attendance in
+the measured VISIT_DETAIL scope (`movementtype = 157114`, `staytypeid = 11`, `beginn` and `ende`
+set), a live person (`natperson.storno_datum` null, plausible birth date) and a unit that resolves to
+an installed `dev_omop.care_site` row. `--candidate-mode` decides the target-side precondition with
+SQL predicates: `reuse-existing-parent` requires the parent visit already in target, `chain-ready`
+first looks for a chain where neither person nor parent visit exists and falls back to parent-absent,
+`auto` tries reuse first and only then a fresh chain. `--candidate-scan-limit` bounds each bounded
+query.
+
+The runner cannot write: it exposes no `--execute`, no authorization flag and no record-id flag, and
+a blocked stage is not a failure (exit 0; only a failed stage exits 1). Identifiers are never
+printed; `--selection-file` is the only place identifiers can be persisted and the path is rejected
+unless it resolves inside the gitignored `data/output`.
+
+Verified 2026-12-18 (aggregate only, `--candidate-scan-limit 5 --care-site-rule
+station_then_department`):
+- `--candidate-mode reuse-existing-parent`: 9/9 stages `ok`, `failed=0 blocked=0 writes=0`, exit 0.
+  Person `candidate_state=already_in_target loaded_rows=0`, visit_occurrence `valid_visits=1
+  existing_id_conflicts=1 loaded_rows=0`, visit_detail `valid_details=0 pending_details=1
+  approval_pending`, care_site `unit_referenced=1 target_care_site_rows=1`, column contracts
+  `person:18/18 visit_occurrence:17/17 visit_detail:19/19 care_site:6/6`.
+- `--candidate-mode chain-ready`: 9 stages, `failed=0 blocked=2 writes=0`, exit 0. Person
+  `candidate_state=missing_in_target source_records=1 valid_records=1 loaded_rows=0`, then
+  visit_occurrence `blocked: parent_person_in_target=0` and visit_detail
+  `blocked: missing_target_reference=person,parent_visit`. The chain refuses to continue past a
+  parent that is not in the target, which is exactly the guarded-load order.
+- Target counts unchanged after both runs: `person` 1,640,060, `visit_occurrence` 1,
+  `visit_detail` 0, `care_site` 9,838.
+
+`tests/test_single_patient_end_to_end.py` (25 tests, in-memory SQLite, synthetic identifiers) covers
+the parent-first dry-run order, idempotent re-runs, existing target ids as conflicts, the
+CARE_SITE-missing case, the pending-approval gate, a reviewer-supplied synthetic concept pair
+(dry-run only), loader rollback, the selection-file guard and the CLI guard checks. Full suite:
+285 passed, 11 skipped.
+
+What the chain check does **not** resolve: the VISIT_DETAIL concept pair. The shipped adapter stays
+`activatable=False` with the five known blockers, so `visit_detail` reports `approval_pending` and
+the load-ready next-step commands remain the only path — each still requires its own
+`--execute` plus `--authorize-*` flag, and VISIT_DETAIL additionally the five reviewer flags.
 
 ## Automatic ORBIS catalog binding discovery
 
@@ -1126,3 +1496,214 @@ clinical reviewer with a review date, a pinned installed `Visit` vocabulary
 version replacing `UNVERIFIED`, and source-owner clarification of the three
 catalog 85656 entries never observed in the source column together with the
 `de`-only localization for that catalog.
+
+## Catalog binding consolidation (2026-12-18)
+
+The three pipelines described ORBIS catalog bindings in three different shapes, and `AGENTS.md`
+contained one bullet saying catalog 85656 was "bound" while another said both VISIT_DETAIL fields
+were unbound. This section is the single reconciled view: bindings belong to a **source field**,
+never to a catalog, and a confirmed binding is never a clinical approval. Everything below reuses
+the existing Shared Vocabulary Engine (`CatalogFieldBinding`, `OrbisCatalogRepository`,
+`OrbisCatalogResolver`, `LocalMappingRegistry`, `ConceptLookup`, `VocabularyRepository`); no new
+mapping infrastructure was created, no active ETL behaviour changed, and nothing was written.
+
+### Evidence classes
+
+| Class | Meaning in this repository |
+|---|---|
+| Source-owner confirmed | Authoritative statement from the ORBIS data owner. **Not available for any of the four fields below.** |
+| Project-user confirmed | The project user confirmed the field-to-catalog relationship and key semantics; recorded with a date in `catalog_binding.provenance`, without inventing a person identity. |
+| Technically validated | Read-only aggregate key coverage against `catalogdef` / `v_catalog_lang`. Always supporting evidence, never treated as a confirmation. |
+| Pending source-owner confirmation | No authoritative statement exists, so `catalog_binding.status` stays `pending`. |
+| Clinically approved | Local mapping with `approval_status: approved` plus `reviewed_by` and ISO `reviewed_at`. |
+| Unapproved | `approval_status: pending` with no reviewer identity, which is the state of every VISIT concept mapping. |
+
+### Consolidated catalog binding table
+
+| Source field | Catalog | Input key | Mapping key | Evidence | Binding status | Clinical approval status |
+|---|---:|---|---|---|---|---|
+| `ORBIS.natperson.sex` | 13060 | `dbuid` (measured, not declared) | not configured | 1,710,735 rows / 6 codes, 100% `dbuid`, 0% `lid`; no column comment or FK; discovery reports `pending_review` | `pending` — `person_gender_mapping.json` carries no `catalog_binding` block at all, so nothing is resolver-bound | `13061 -> 8532`, `13062 -> 8507`, `M/W -> 8507/8532` **approved** with `reviewed_by: "user-provided"` and `reviewed_at` 2026-12-14; `13063`, `157275`, `334501`, `420580`, `U`, `D`, `X` stay unmapped by design |
+| `ORBIS.fall_status.fallstatus` | 85656 | `lid` | `lid` | 5,510,370 rows / 6 codes, 100% `lid`, 0% `dbuid`; **project-user confirmed 2026-12-18**; 43 catalogs share the same six codes, so coverage alone was not treated as proof | `verified` | `1 -> 9202` and `11 -> 9201` **pending**, no reviewer identity |
+| `ORBIS.fall_aufenthalt.movementtype` | 12511 | `dbuid` | `dbuid` | 19,097,135 rows / 4 codes, 100% `dbuid`, 0% `lid`, 0% `cc`; exactly 1 catalog explains the codes through `dbuid`; `movementtypebegin`/`movementtypeend` match neither key; **project-user confirmed 2026-12-18** | `verified` | no target concept exists; both documented candidates keep `target_concept_id: null` (roadmap F1) |
+| `ORBIS.fall_aufenthalt.staytypeid` | 85656 (candidate) | `lid` | `null` | 19,097,135 rows / 6 codes, 100% `lid`; `medicalcasestate` matches `dbuid` of exactly catalog 85656 (6 of 6 codes, 1:1 row-for-row over 19,097,135 rows); catalog 85656 is already bound to `fall_status.fallstatus` | **`pending`** — technically validated, source-owner confirmation outstanding | not applicable: no target concept is configured |
+
+### VISIT_DETAIL movementtype binding recorded, 2026-12-18
+
+The project user confirmed that `ORBIS.fall_aufenthalt.movementtype` is bound to catalog 12511 and
+stores catalog `dbuid` codes, with `dbuid` as both the input key and the reviewed local-mapping key.
+`catalog_binding` in
+[`mappings/visit_detail_mapping.json`](../mappings/visit_detail_mapping.json) now records
+`status: verified`, `input_code_field: dbuid`, `mapping_code_field: dbuid` and the supporting
+aggregate measurement, plus an `evidence.binding_confirmation` block that names the basis
+("project-user confirmation"), the date and its scope. This satisfies the contract rules in
+`shared/vocabulary/visit_detail_contract.py`, which require a candidate catalog id, both code fields
+and non-empty provenance before a binding may be `verified`.
+
+What changed and what did not:
+
+- The resolver now reaches `orbis.v_catalog_lang` for this field and resolves `157114` to exactly one
+  catalog entry, then stops at the local-mapping registry with `reviewed_local_mapping_not_found`.
+  Before the confirmation it stopped earlier with `catalog_field_binding_pending_review`.
+- No concept is applied. The approval adapter stays `activatable: false`; the blocker
+  `visit_detail_concept_id:catalog_binding_not_verified` is replaced by
+  `visit_detail_concept_id:local_mapping_missing`, so the shipped configuration went from five
+  blockers to four, and every remaining blocker needs a clinical reviewer.
+- `pending_target_candidates` still carry `target_concept_id: null`, the single mapping record (the
+  `visit_detail_type_concept_id` candidate 32817) is still `pending` with no reviewer, and no
+  `reviewed_by` / `reviewed_at` / vocabulary version was added anywhere.
+- `run_orbis_catalog_discovery.py` continues to report this field as `pending_review` with
+  confidence `none`, because it accepts only an in-database column declaration as proof. The two
+  views intentionally differ and a discovery run is not a reason to revert the binding.
+
+### staytypeid deliberately stays pending
+
+`ORBIS.fall_aufenthalt.staytypeid` is technically validated through `lid` and is corroborated by the
+independently stored `medicalcasestate` column, whose values match the `dbuid` of exactly catalog
+85656 and agree with `staytypeid` row-for-row across all 19,097,135 rows. That is still aggregate
+value correspondence, and catalog 85656 is already the confirmed catalog of
+`ORBIS.fall_status.fallstatus`, so a second column cannot claim the same catalog without the source
+owner. The binding keeps `status: pending` with `mapping_code_field: null`, and
+`evidence.binding_status_classification` now records the classification explicitly
+(`technical_validation: technically_validated`, `source_owner_confirmation: pending`,
+`binding_status: pending`) together with the rule that coverage is never treated as confirmation.
+
+### Additive engine surface
+
+Two additions, both reporting-only:
+
+- `compare_visit_mapping_shadow` now also returns `status_counts`, the shared `MappingStatus`
+  buckets for every resolver attempt. `matching`, `differing`, `unresolved` and
+  `unresolved_reasons` are unchanged, and rows without a usable source status code are counted in
+  `unresolved` rather than in `status_counts`.
+- `run_visit_occurrence_postgres_etl.py --mapping-shadow` runs that comparison against the real
+  schemas, mirroring the existing VISIT_DETAIL shadow flag. It is rejected together with
+  `--execute`, `--authorize-single-visit-load` and `--visit-id`, and it never writes.
+
+### Shadow measurements after consolidation (read-only, aggregate only)
+
+`python run_visit_occurrence_postgres_etl.py --mapping-shadow --row-limit 50` (50 completed falls):
+
+| Bucket | Count |
+|---|---:|
+| `mapped` | 0 |
+| `unmapped` | 0 |
+| `ambiguous` | 0 |
+| `invalid` | 0 |
+| `pending_review` | 50 |
+| records / matching / differing / unresolved | 50 / 0 / 0 / 50 |
+
+All 50 rows stopped as `local_mapping_pending_review`; `binding_status: verified`,
+`mapping_approval_statuses: {"pending": 2}`, `applied_to_transformation: false`,
+`approval_gate_bypassed: false`, exit code 0.
+
+`python run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 20 --care-site-rule station_then_department`
+(20 attendances in the prototype scope):
+
+| Source field | mapped | unmapped | ambiguous | invalid | pending_review |
+|---|---:|---:|---:|---:|---:|
+| `ORBIS.fall_aufenthalt.movementtype` | 0 | 20 | 0 | 0 | 0 |
+| `ORBIS.fall_aufenthalt.staytypeid` | 0 | 0 | 0 | 0 | 20 |
+
+Reasons: `movementtype:reviewed_local_mapping_not_found` 20,
+`staytypeid:catalog_field_binding_pending_review` 20. Current concepts stayed
+`detail_null_type_null: 20`, `mapped_target_differs_from_current: 0`,
+`pipeline_load_ready: 0`, `pipeline_pending: 20`, `activatable: false`, exit code 0. The earlier
+shadow figures in this document predate the movementtype confirmation and are kept as the historical
+measurement.
+
+### Installed vocabulary versions (read-only, 2026-12-18)
+
+Measured through `VocabularyRepository.get_vocabulary_version` and
+`validate_visit_target_concepts`: `Visit = Visit 20211216`, `Type Concept = Type Concept 20260202`,
+`Gender = NULL`. Concepts 8507, 8532, 9201, 9202 and 32817 all exist as standard concepts in the
+expected domains, valid today, with a null `invalid_reason` (`run_vocabulary_validation.py`:
+`checked=5 found=5 missing=0 valid=5`). Every configured `vocabulary_version` still says
+`UNVERIFIED`, so `validate_visit_target_concepts` reports `vocabulary_version_mismatch` for all
+three VISIT target concepts. That mismatch is the intended state: pinning a version is a reviewer
+decision, not a measurement.
+
+### Consistency guard
+
+`tests/test_catalog_binding_consolidation.py` (11 offline tests, no database) pins the table above:
+the gender approvals and their reviewer metadata, the absence of a PERSON `catalog_binding` block,
+the confirmed `lid`/`lid` visit binding with pending clinical mappings, the `dbuid`/`dbuid`
+movementtype binding, the pending staytypeid classification, the exact four adapter blockers,
+catalog ids against the supported set and the concept-role expectation, exact source-field names,
+`reviewed_by` values restricted to `"user-provided"`, and `UNVERIFIED` in every pipeline.
+
+## VISIT_DETAIL concept approval record (2026-12-18)
+
+The open clinical question F1 now has an owner-facing dossier instead of a loose measurement trail:
+
+* `docs/visit_detail_concept_approval_record.md` — record `VD-APPR-2026-12-18`: the proposed concept
+  pair, the CDM basis, the installed-vocabulary verification, the measured source semantics, the
+  rejected alternatives, the decision options, what a reviewer must change after signing, the exact
+  controlled-load procedure, and an **empty signature block**.
+* `mappings/visit_detail_mapping.json` → `approval_proposal` — the same content in machine-readable
+  form, with `status: pending_clinical_approval`, `applied_to_transformation: false`,
+  `consumed_by_resolver: false` and `decided_by` / `decided_at` / `decision` all `null`.
+
+Proposed pair for `movementtype = 157114` and `staytypeid = 11`: `visit_detail_concept_id = 9201`
+(Inpatient Visit) and `visit_detail_type_concept_id = 32817` (EHR). This is a documented proposal, not
+an approval: nothing was approved, no reviewer identity exists, `vocabulary_version` stayed
+`UNVERIFIED`, and `target_concepts` still lists only 32817.
+
+### Why the proposal cannot affect the pipeline
+
+`approval_proposal` sits outside `source_fields`, `mappings`, `pending_target_candidates` and
+`concept_roles`, which are the only keys `shared/vocabulary` reads, and the configuration contract
+still refuses any target concept on a pending candidate. Re-measured after the block was added
+(`run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 20 --care-site-rule
+station_then_department`): `movementtype: unmapped 20` (`reviewed_local_mapping_not_found`),
+`staytypeid: pending_review 20` (`catalog_field_binding_pending_review`), `pipeline_load_ready: 0`,
+`pipeline_pending: 20`, `applied_to_transformation: false`, `approval_gate_bypassed: false`, and the
+same four adapter blockers. `run_visit_detail_single_load` also refuses a reviewer/provenance pair
+while the blockers stand, so the proposal cannot be used to manufacture an approval.
+
+### CDM basis and installed vocabulary (official text plus live measurement)
+
+OMOP CDM v5.4 VISIT_DETAIL states that the detail concept is a standard Visit-domain concept, that it
+is a descendant of the parent visit concept, and — for exactly this EHR pattern — that an ETL may set
+`VISIT_CONCEPT_ID` to 9201 and the `VISIT_DETAIL_CONCEPT_ID`s "either to 9201 or its children to
+indicate where the patient was in the hospital at the time of care". The installed
+`concept_ancestor` contains the self-row for 9201, so 9201 as detail concept satisfies that rule.
+`*_type_concept_id` is a provenance dimension accepting standard `Type Concept` concepts.
+
+Verified read-only against `dev_omop` on 2026-12-18: 9201 Inpatient Visit (Visit, `S`, null
+`invalid_reason`, 1970-01-01 … 2099-12-31, `Visit 20211216`), 32817 EHR (Type Concept, `S`, null
+`invalid_reason`, 2020-08-20 … 2099-12-31, `Type Concept 20260202`). Hierarchy: 9201 has 0 ancestors,
+the self-row, 28 standard descendants, and four direct `Subsumes` children (8717 Inpatient Hospital,
+8971 Inpatient Psychiatric Facility, 32760 Isolation in inpatient setting, 581384 Inpatient Nursery);
+32037 Intensive Care is one level deeper. Among all 263 usable standard Visit concepts there is **no**
+ordinary ward or station concept, which is why the specific alternatives were rejected rather than
+left unexamined. 32817 subsumes 23 narrower standard Type Concepts, so 32828 (EHR episode record) and
+32827 (EHR encounter record) are offered to the reviewer as narrower provenance.
+
+### Measured source semantics (aggregate only)
+
+Samples inside the scope, `SET TRANSACTION READ ONLY`: 1 in 5 000 → 686 rows in 177 falls (mean 3.876
+attendances per fall, only 5 falls with a single row, 0 intervals outside the parent fall); 1 in
+2 000 → 1 413 rows with 0 falls containing overlapping attendances, 1 017 of 1 022 consecutive pairs
+exactly contiguous, 387 of 1 024 station transitions changing station, 637 staying, median 0.143 days,
+p95 8.367 days, 962 rows shorter than a day. An in-scope row is therefore an ordered, non-overlapping,
+station-qualified interval inside one inpatient stay. Newly recorded data-quality items for a future
+bulk decision: 10 of 1 387 sampled rows lack a usable date boundary and 2 carry a far-future sentinel
+`ende`; null `ende` is already rejected, no sentinel rule was invented.
+
+### Guard status after finalization
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest tests` | 309 passed, 11 skipped |
+| `run_all_postgres_etl.py --row-limit 5` | `person=ok, visit_occurrence=ok, visit_detail=ok`, `stages=3 failed=0 writes=0`, exit 0 |
+| `run_single_patient_end_to_end.py --candidate-scan-limit 5 --candidate-mode reuse-existing-parent --care-site-rule station_then_department` | 9/9 stages `ok`, FK `references_checked=3 references_present=3`, `person:18/18 visit_occurrence:17/17 visit_detail:19/19 care_site:6/6`, `writes=0`, exit 0 |
+| `run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 20` | see above, nothing applied, exit 0 |
+| `run_cross_table_validation.py --row-limit 5` | `distinct_missing_person_ids=0`, `concepts_checked=5 valid=5 invalid=0`, exit 0 |
+| `run_care_site_reconciliation.py` | `status=aligned units=478`, `clean=True`, exit 0 |
+| target row counts | `person=1640060`, `visit_occurrence=1`, `visit_detail=0`, `care_site=9838` (unchanged) |
+| installed `visit_detail` shape | 19 columns, FKs to `person`, `visit_occurrence`, `care_site` and `concept` present |
+
+`tests/test_visit_detail_readiness.py` (10 offline tests) pins this state: an unsigned proposal, the
+exact two concepts with their measured metadata, `UNVERIFIED` unchanged, 1 mapping / 0 approved, both
+pending candidates still without a target, the four blockers, the adapter still refusing the proposal
+when a reviewer string is passed, and the dossier's empty signature block plus its guard flags.

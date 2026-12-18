@@ -124,7 +124,7 @@ Aktueller Entwicklungsstand
  Automatische Katalogbindung abschließend validieren
  VISIT Mapping fachlich freigeben
  VISIT_DETAIL Concept Mapping abschließen
- VISIT_DETAIL PostgreSQL Loader implementieren
+ VISIT_DETAIL Freigabe durch eine benannte Prüferperson
  Vollständige Integrationstests durchführen
 Datenschutz
 Das Repository enthält keine echten Patientendaten, Zugangsdaten oder produktiven Datenbankexporte.
@@ -166,8 +166,11 @@ zu beurteilen.
 
 VISIT_DETAIL befindet sich im experimentellen Prototypstadium. Extraktion,
 Transformation und Prüfungen zu übergeordneten Visits und Personen sind
-vorhanden; die Ausgabe bildet 19 OMOP-Spalten ab. Klinische Konzeptfreigaben
-stehen aus, und ein VISIT_DETAIL-PostgreSQL-Loader ist nicht implementiert.
+vorhanden; die Ausgabe bildet 19 OMOP-Spalten ab. Ein Loader
+(`load/visit_detail_load.py`) existiert, ist aber ausschließlich synthetisch
+verifiziert und nie gegen `dev_omop` ausgeführt worden. Das Concept-Paar ist
+dokumentiert und vorgeschlagen (`docs/visit_detail_concept_approval_record.md`),
+aber nicht freigegeben; writes bleiben durch die Guards gesperrt.
 
 ## Gemeinsame ORBIS/OMOP Mapping Engine
 
@@ -185,17 +188,21 @@ er wurde bei dieser README-Änderung nicht erneut gegen PostgreSQL geprüft:
 
 - **Implementiert:** PERSON und VISIT_OCCURRENCE sind bis zu Transformation,
   Validierung und kontrolliertem Laden umgesetzt. VISIT_DETAIL ist ein
-  Prototyp ohne Loader.
+  Prototyp; ein Loader existiert, ist aber ausschließlich synthetisch verifiziert
+  und wurde nie gegen `dev_omop` ausgeführt.
 - **Synthetische Tests:** Die dokumentierte letzte Unit-Test-Baseline umfasst
-  117 bestandene Tests. Dokumentierte Mapping-Shadow-Ergebnisse stammen aus
-  synthetischen Fixtures und sind keine Messungen an Produktionsdaten.
+   309 bestandene Tests. Die Vergleichszahlen der Falltyp-Regelvorschläge stammen
+  aus synthetischen Fixtures; die beiden `--mapping-shadow`-Läufe der
+  VISIT-Runner sind dagegen read-only Messungen an den echten Schemas, jeweils
+  nur als Aggregat berichtet.
 - **Reale PostgreSQL-Einzelbeladungen:** Der Fortschrittsbericht dokumentiert
   je einen erfolgreich geladenen und geprüften Datensatz für PERSON und
   VISIT_OCCURRENCE. Das belegt weder einen vollständigen Produktionslauf noch
   eine produktionsweite Beladung.
-- **Fachliche Freigaben ausstehend:** Unter anderem sind die Quellenbindung
-  und klinische Freigabe der VISIT_OCCURRENCE-Zuordnungen sowie
-  VISIT_DETAIL-Konzepte und Detailregeln offen. Implementiertes Verhalten ist
+- **Fachliche Freigaben ausstehend:** Die Quellenbindung von
+  `fall_status.fallstatus` an Katalog 85656 ist bestätigt, die klinische Freigabe
+  der VISIT_OCCURRENCE-Zuordnungen sowie die VISIT_DETAIL-Konzepte und
+  Detailregeln sind offen. Implementiertes Verhalten ist
   nicht automatisch fachlich freigegeben.
 - **Produktionsintegrationstests fehlen:** Ein vollständiger Produktionslauf
   und Integrationstests für alle drei Pipelines sind nicht dokumentiert.
