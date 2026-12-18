@@ -1,8 +1,9 @@
-"""Run the in-memory, read-only experimental VISIT_DETAIL pipeline."""
+"""Run the ORBIS-to-OMOP VISIT_DETAIL pipeline with read-only and guarded load paths."""
 
 import argparse
 import logging
 import sys
+from dataclasses import dataclass
 
 import pandas as pd
 from sqlalchemy.engine import Engine
@@ -16,13 +17,16 @@ from extract.postgres_utils import (
 )
 from extract.visit_detail_postgres_extract import extract_visit_detail_postgres
 from extract.visit_occurrence_postgres_extract import extract_visit_occurrence_postgres
+from load.visit_detail_load import VisitDetailLoadResult, load_visit_detail
 from reporting.visit_detail_report import log_visit_detail_quality_diagnostics
 from shared.vocabulary import ConceptLookup, VocabularyRepository
 from transform.visit_detail_transform import (
+    OMOP_VISIT_DETAIL_COLUMNS,
     VISIT_DETAIL_SOURCE_COLUMNS,
     transform_visit_detail_candidates,
 )
 from transform.visit_occurrence_transform import (
+    is_omop_integer,
     parse_integer,
     transform_visit_occurrence,
 )
@@ -36,21 +40,37 @@ from validation.visit_occurrence_validation import validate_visit_occurrence
 LOGGER = logging.getLogger("orbis_omop.visit_detail_postgres")
 
 
-def run_visit_detail_postgres_etl(
+@dataclass(frozen=True)
+class VisitDetailPostgresLoadResult:
+    """Aggregate outcome of a single-attendance end-to-end run."""
+
+    source_attendance_records: int
+    parent_fall_records: int
+    valid_details: int
+    pending_details: int
+    load_result: VisitDetailLoadResult
+
+
+def _run_visit_detail_pipeline(
     engine: Engine,
-    source_schema: str = "orbis",
-    target_schema: str = "dev_omop",
-    batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
-    row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
+    *,
+    source_schema: str,
+    target_schema: str,
+    batch_size: int,
+    row_limit: int | None,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Validate detail intervals against in-memory transformed parent visits."""
+    fall_ids: list[int] | None = None,
+    detail_ids: list[int] | None = None,
+    attendance_records: pd.DataFrame | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Extract attendance rows and their parent visits, transform, and validate."""
     falls, fall_statuses = extract_visit_occurrence_postgres(
         engine,
         source_schema=source_schema,
         batch_size=batch_size,
         row_limit=row_limit,
         selection_mode="completed",
+        visit_ids=fall_ids,
     )
     visit_candidates, visit_status_records = transform_visit_occurrence(
         falls,
@@ -61,18 +81,19 @@ def run_visit_detail_postgres_etl(
         visit_status_records,
     )
 
-    raw_fall_ids = [
-        row["fallid"]
-        for row in falls.to_dict(orient="records")
-        if not pd.isna(row["fallid"])
-    ]
-    attendance_records = extract_visit_detail_postgres(
-        engine,
-        fall_ids=raw_fall_ids,
-        source_schema=source_schema,
-        batch_size=batch_size,
-        row_limit=row_limit,
-    )
+    if attendance_records is None:
+        raw_fall_ids = [
+            row["fallid"]
+            for row in falls.to_dict(orient="records")
+            if not pd.isna(row["fallid"])
+        ]
+        attendance_records = extract_visit_detail_postgres(
+            engine,
+            fall_ids=raw_fall_ids,
+            source_schema=source_schema,
+            batch_size=batch_size,
+            row_limit=row_limit,
+        )
     source_records = _attach_transformed_parents(
         falls,
         valid_parent_visits,
@@ -82,10 +103,173 @@ def run_visit_detail_postgres_etl(
     candidates = transform_visit_detail_candidates(source_records)
     vocabulary_repository = VocabularyRepository(engine, schema=target_schema)
     concept_lookup = ConceptLookup(vocabulary_repository)
-    return validate_visit_detail_candidates(
+    load_ready, pending, quality_records = validate_visit_detail_candidates(
         candidates,
         approved_concepts=approved_concepts,
         concept_lookup=concept_lookup,
+    )
+    return falls, attendance_records, load_ready, pending, quality_records
+
+
+def run_visit_detail_postgres_etl(
+    engine: Engine,
+    source_schema: str = "orbis",
+    target_schema: str = "dev_omop",
+    batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
+    row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
+    approved_concepts: ApprovedVisitDetailConcepts | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Validate detail intervals against in-memory transformed parent visits."""
+    _, _, load_ready, pending, quality_records = _run_visit_detail_pipeline(
+        engine,
+        source_schema=source_schema,
+        target_schema=target_schema,
+        batch_size=batch_size,
+        row_limit=row_limit,
+        approved_concepts=approved_concepts,
+    )
+    return load_ready, pending, quality_records
+
+
+def _validate_single_detail_id(visit_detail_id: int) -> None:
+    if not isinstance(visit_detail_id, int) or isinstance(visit_detail_id, bool):
+        raise ValueError("visit_detail_id must be an integer")
+    if not is_omop_integer(visit_detail_id):
+        raise ValueError("visit_detail_id must fit the signed 32-bit integer range")
+
+
+def _select_single_attendance(
+    engine: Engine,
+    visit_detail_id: int,
+    *,
+    source_schema: str,
+    batch_size: int,
+) -> pd.DataFrame:
+    return extract_visit_detail_postgres(
+        engine,
+        source_schema=source_schema,
+        batch_size=batch_size,
+        row_limit=1,
+        detail_ids=[visit_detail_id],
+    )
+
+
+def run_visit_detail_end_to_end_dry_run(
+    engine: Engine,
+    visit_detail_id: int,
+    *,
+    source_schema: str = "orbis",
+    target_schema: str = "dev_omop",
+    batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
+    approved_concepts: ApprovedVisitDetailConcepts | None = None,
+) -> VisitDetailPostgresLoadResult:
+    """Resolve one selected attendance row and check target references without writing."""
+    _validate_single_detail_id(visit_detail_id)
+    attendance = _select_single_attendance(
+        engine,
+        visit_detail_id,
+        source_schema=source_schema,
+        batch_size=batch_size,
+    )
+    fall_id = parse_integer(attendance["fallid"].iloc[0]) if len(attendance) == 1 else None
+    if fall_id is None:
+        return VisitDetailPostgresLoadResult(
+            source_attendance_records=len(attendance),
+            parent_fall_records=0,
+            valid_details=0,
+            pending_details=0,
+            load_result=load_visit_detail(
+                engine,
+                pd.DataFrame(columns=OMOP_VISIT_DETAIL_COLUMNS),
+                target_schema=target_schema,
+            ),
+        )
+
+    falls, _, load_ready, pending, _ = _run_visit_detail_pipeline(
+        engine,
+        source_schema=source_schema,
+        target_schema=target_schema,
+        batch_size=batch_size,
+        row_limit=1,
+        approved_concepts=approved_concepts,
+        fall_ids=[fall_id],
+        detail_ids=[visit_detail_id],
+        attendance_records=attendance,
+    )
+    return VisitDetailPostgresLoadResult(
+        source_attendance_records=len(attendance),
+        parent_fall_records=len(falls),
+        valid_details=len(load_ready),
+        pending_details=len(pending),
+        load_result=load_visit_detail(
+            engine,
+            load_ready,
+            target_schema=target_schema,
+        ),
+    )
+
+
+def run_visit_detail_single_load(
+    engine: Engine,
+    visit_detail_id: int,
+    *,
+    authorized: bool = False,
+    source_schema: str = "orbis",
+    target_schema: str = "dev_omop",
+    batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
+    approved_concepts: ApprovedVisitDetailConcepts | None = None,
+) -> VisitDetailPostgresLoadResult:
+    """Load exactly one selected attendance row after explicit authorization."""
+    _validate_single_detail_id(visit_detail_id)
+    if not authorized:
+        raise ValueError(
+            "single-attendance VISIT_DETAIL execution requires explicit authorization"
+        )
+    if approved_concepts is None:
+        raise ValueError(
+            "single-attendance VISIT_DETAIL execution requires a reviewed approved "
+            "concept pair; nothing is auto-approved"
+        )
+
+    attendance = _select_single_attendance(
+        engine,
+        visit_detail_id,
+        source_schema=source_schema,
+        batch_size=batch_size,
+    )
+    fall_id = parse_integer(attendance["fallid"].iloc[0]) if len(attendance) == 1 else None
+    if fall_id is None:
+        raise ValueError(
+            "execution requires exactly one selected attendance row for visit_detail_id"
+        )
+
+    falls, _, load_ready, pending, _ = _run_visit_detail_pipeline(
+        engine,
+        source_schema=source_schema,
+        target_schema=target_schema,
+        batch_size=batch_size,
+        row_limit=1,
+        approved_concepts=approved_concepts,
+        fall_ids=[fall_id],
+        detail_ids=[visit_detail_id],
+        attendance_records=attendance,
+    )
+    if len(falls) != 1 or len(load_ready) != 1:
+        raise ValueError(
+            "execution requires exactly one load-ready VISIT_DETAIL row from one "
+            "valid completed parent visit"
+        )
+    return VisitDetailPostgresLoadResult(
+        source_attendance_records=len(attendance),
+        parent_fall_records=len(falls),
+        valid_details=len(load_ready),
+        pending_details=len(pending),
+        load_result=load_visit_detail(
+            engine,
+            load_ready,
+            target_schema=target_schema,
+            execute=True,
+        ),
     )
 
 
@@ -156,6 +340,37 @@ def _attach_transformed_parents(
     return pd.DataFrame(source_records, columns=VISIT_DETAIL_SOURCE_COLUMNS)
 
 
+def _build_approved_concepts(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+) -> ApprovedVisitDetailConcepts | None:
+    values = (
+        args.approved_detail_concept_id,
+        args.approved_detail_type_concept_id,
+        args.approved_by,
+        args.approved_at,
+        args.approved_provenance,
+    )
+    if all(value is None for value in values):
+        return None
+    if any(value is None for value in values):
+        parser.error(
+            "the approved concept flags must all be provided together; approvals are "
+            "never inferred"
+        )
+    try:
+        return ApprovedVisitDetailConcepts(
+            visit_detail_concept_id=args.approved_detail_concept_id,
+            visit_detail_type_concept_id=args.approved_detail_type_concept_id,
+            approved_by=args.approved_by,
+            approved_at=args.approved_at,
+            provenance=args.approved_provenance,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch-size", type=int, default=DEFAULT_POSTGRES_BATCH_SIZE)
@@ -165,19 +380,104 @@ def main() -> int:
         default=DEFAULT_POSTGRES_ROW_LIMIT,
         help="Maximum completed falls and attendance rows per source (default: 50).",
     )
+    parser.add_argument(
+        "--visit-detail-id",
+        type=int,
+        help="Source fallaufenthaltid for a single-record dry-run or authorized load.",
+    )
+    parser.add_argument(
+        "--end-to-end-dry-run",
+        action="store_true",
+        help="Run the single-record path without writing to the target schema.",
+    )
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="Write the single selected VISIT_DETAIL row; requires explicit authorization.",
+    )
+    parser.add_argument(
+        "--authorize-single-visit-detail-load",
+        action="store_true",
+        help="Explicitly authorize the single-attendance PostgreSQL write with --execute.",
+    )
+    parser.add_argument(
+        "--approved-detail-concept-id",
+        type=int,
+        help="Reviewed visit_detail_concept_id; requires the other approval flags.",
+    )
+    parser.add_argument(
+        "--approved-detail-type-concept-id",
+        type=int,
+        help="Reviewed visit_detail_type_concept_id; requires the other approval flags.",
+    )
+    parser.add_argument("--approved-by", help="Reviewer identity for the approved concept pair.")
+    parser.add_argument(
+        "--approved-at",
+        help="ISO date of the review for the approved concept pair.",
+    )
+    parser.add_argument(
+        "--approved-provenance",
+        help="Provenance reference for the approved concept pair.",
+    )
     args = parser.parse_args()
+    if args.execute and not args.authorize_single_visit_detail_load:
+        parser.error("--execute requires --authorize-single-visit-detail-load")
+    if args.authorize_single_visit_detail_load and not args.execute:
+        parser.error("--authorize-single-visit-detail-load requires --execute")
+    if args.execute and args.visit_detail_id is None:
+        parser.error("--execute requires --visit-detail-id")
+    if args.end_to_end_dry_run and args.visit_detail_id is None:
+        parser.error("--end-to-end-dry-run requires --visit-detail-id")
+    if args.visit_detail_id is not None and args.row_limit != 1:
+        parser.error("--visit-detail-id requires --row-limit 1")
+    approved_concepts = _build_approved_concepts(args, parser)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     engine = None
     try:
         settings = load_settings()
         engine = create_database_engine(settings)
+        if args.visit_detail_id is not None:
+            result = (
+                run_visit_detail_single_load(
+                    engine,
+                    args.visit_detail_id,
+                    authorized=args.authorize_single_visit_detail_load,
+                    source_schema=settings.source_schema,
+                    target_schema=settings.target_schema,
+                    batch_size=args.batch_size,
+                    approved_concepts=approved_concepts,
+                )
+                if args.execute
+                else run_visit_detail_end_to_end_dry_run(
+                    engine,
+                    args.visit_detail_id,
+                    source_schema=settings.source_schema,
+                    target_schema=settings.target_schema,
+                    batch_size=args.batch_size,
+                    approved_concepts=approved_concepts,
+                )
+            )
+            LOGGER.info(
+                "VISIT_DETAIL single-record run: %d source rows, %d parent falls, "
+                "%d load-ready, %d pending, %d loaded, dry_run=%s, conflicts=%d",
+                result.source_attendance_records,
+                result.parent_fall_records,
+                result.valid_details,
+                result.pending_details,
+                result.load_result.loaded_rows,
+                result.load_result.dry_run,
+                result.load_result.existing_id_conflicts,
+            )
+            return 0
+
         load_ready, pending, quality_records = run_visit_detail_postgres_etl(
             engine,
             source_schema=settings.source_schema,
             target_schema=settings.target_schema,
             batch_size=args.batch_size,
             row_limit=args.row_limit,
+            approved_concepts=approved_concepts,
         )
         log_visit_detail_quality_diagnostics(quality_records, LOGGER)
         LOGGER.info(

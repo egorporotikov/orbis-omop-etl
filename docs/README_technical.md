@@ -123,10 +123,13 @@ They preserve the existing 1 to 9202 and 11 to 9201 classification, including
 inpatient precedence when both statuses are present, but both mappings remain
 `pending` and do not drive transformation. The configured source is
 `ORBIS.fall_status.fallstatus`; the PostgreSQL extractor aliases that source
-column as `fallstatusid` internally. Catalog 85656 is a candidate only: the
-correct `v_catalog_lang` key field (`dbuid`, `lid`, or `cc`) has not been
-confirmed, so the shared catalog resolver is deliberately configured to return
-`PENDING_REVIEW` without querying by an assumed key.
+column as `fallstatusid` internally. Catalog 85656 binding was confirmed by the
+project user on 2026-12-18 and is recorded in `catalog_binding` as `verified`
+with `input_code_field` and `mapping_code_field` both set to `lid`, so the shared
+resolver now performs the catalog lookup instead of returning
+`PENDING_REVIEW` before touching `v_catalog_lang`. That confirmation covers the
+field-to-catalog relationship and the key fields only; the source mappings still
+stay `pending` and do not drive transformation.
 
 `shared.visit_occurrence_mapping.validate_visit_target_concepts` reuses the
 shared `ConceptLookup` to check concepts 9201 (Inpatient Visit), 9202
@@ -135,17 +138,23 @@ standard status, invalid reason, validity dates, and installed vocabulary
 version. The configuration records versions as `UNVERIFIED`; a live installed
 version was not available for this review. A failed or unverified check must
 remain unresolved. Mapping approval requires source-owner confirmation of the
-catalog binding, vocabulary-version verification, and clinical approval; no
-mapping is represented as clinically approved.
+catalog binding (recorded on 2026-12-18), vocabulary-version verification, and
+clinical approval; the two remaining conditions are unmet, so no mapping is
+represented as clinically approved and no reviewer identity is recorded.
 
 The non-invasive `compare_visit_mapping_shadow` function accepts synthetic or
 in-memory transformed candidates and returns aggregate matching, differing,
 and unresolved counts only. Its synthetic fixture comparison produced 2
 matching, 1 differing, and 2 unresolved records for resolved, unknown, and
 missing statuses. Separate synthetic cases cover ambiguous, unapproved, invalid,
-and vocabulary-version-mismatch resolutions. With the shipped pending configuration,
-the five-record fixture produced 0 matching, 0 differing, and 5 unresolved
-(three pending catalog bindings, one unknown status, and one missing status).
+and vocabulary-version-mismatch resolutions. With the shipped configuration and
+a synthetic `v_catalog_lang` fixture, the five-record fixture produced 0
+matching, 0 differing, and 5 unresolved (three recognized codes resolving to a
+catalog entry but blocked as `local_mapping_pending_review`, one unknown status,
+and one missing status): the confirmed catalog binding does not by itself yield a
+mapped concept while the clinical mappings stay `pending`. A separate synthetic
+case restores a pending binding and confirms the resolver still returns
+`catalog_field_binding_pending_review` without querying the catalog.
 These are synthetic test results, not production-data measurements. Neither
 the transformer nor the PostgreSQL load path is changed by shadow comparison.
 
@@ -237,7 +246,7 @@ rows. All catalog and vocabulary access is read-only.
 ### Mapping questions pending confirmation
 
 - Confirm the source-field binding and code interpretation for each use of catalog 13060, including the distinction between `natperson.sex` and `natperson.geschlecht`.
-- Confirm whether `ORBIS.fall_status.fallstatus` uses catalog 85656, and which of `dbuid`, `lid`, or `cc` is the input and mapping key. Do not equate the source value with `dbuid` without source/catalog evidence.
+- Resolved on 2026-12-18: `ORBIS.fall_status.fallstatus` is bound to catalog 85656 with `lid` as both the input and the local-mapping key, confirmed by the project user; see the 2026-12-18 binding probe below for the aggregate evidence and `mappings/visit_occurrence_mapping.json` for the recorded provenance. The `dbuid` alternative was excluded by measurement, not assumption.
 - Confirm the movement field bound to catalog 12511 and whether its source values correspond to `dbuid`, `lid`, or `cc`.
 - Confirm ORBIS language codes and pin the approved OMOP vocabulary version in each local mapping.
 - Add reviewed local mappings only after source semantics, target domain, and clinical meaning are approved. No source-to-target mapping is inferred from catalog descriptions alone.
@@ -693,13 +702,13 @@ explicitly reviewed concept pair is supplied and validated through the shared
 vocabulary lookup.
 
 The PostgreSQL extraction path uses read-only transactions and returns rows
-only in memory. The prototype has no VISIT_DETAIL loader and does not write
-source records, target rows, files, or row-level reports; its runner logs
-aggregate quality counts only. Development validation uses synthetic
-DataFrames and an in-memory SQLite fixture. Run the synthetic tests with:
+only in memory. Its runner logs aggregate quality counts only and performs no
+patient-level export. Development validation uses synthetic DataFrames and an
+in-memory SQLite fixture. Run the synthetic tests with:
 
 ```powershell
 python -m unittest tests.test_visit_detail_pipeline -v
+python -m unittest tests.test_visit_detail_postgres_loader -v
 ```
 
 The read-only PostgreSQL smoke-test command is:
@@ -709,8 +718,46 @@ python run_visit_detail_postgres_etl.py --batch-size 500 --row-limit 50
 ```
 
 It uses the configured `.env` connection, reconstructs parents in memory, and
-logs aggregate quality metrics only; it performs no VISIT_DETAIL load or
-patient-level export.
+logs aggregate quality metrics only; it performs no VISIT_DETAIL load.
+
+## VISIT_DETAIL loader (added 18.12.2026, synthetic verification only)
+
+`load/visit_detail_load.py` mirrors `load/visit_occurrence_load.py`: dry-run by
+default, exact 19-column contract, signed 32-bit integer normalization,
+required non-null fields, `visit_detail_end_date` required, vocabulary checks
+against the installed `concept` table (`Visit` domain plus standard concept for
+`visit_detail_concept_id`, `Type Concept` plus standard concept for
+`visit_detail_type_concept_id`), rejection of concept id `0`, uniqueness of
+input ids, an existing target id counted as an id conflict (never an update),
+and one transaction per run with rollback.
+
+Two referential rules are enforced before any insert: `person_id` must exist in
+target `PERSON`, and `visit_occurrence_id` must exist in target
+`VISIT_OCCURRENCE`. A detail is therefore only loadable after its parent visit
+has been loaded; the loader never creates or updates the parent.
+
+The runner adds the single-record path in the established release style. The
+dry-run inspects the target without writing:
+
+```powershell
+python run_visit_detail_postgres_etl.py --visit-detail-id <fallaufenthaltid> --row-limit 1 --end-to-end-dry-run
+```
+
+Writing additionally requires `--execute`, `--authorize-single-visit-detail-load`
+and a reviewer-supplied concept pair (all five approval flags together, never
+inferred):
+
+```powershell
+python run_visit_detail_postgres_etl.py --visit-detail-id <fallaufenthaltid> --row-limit 1 --execute --authorize-single-visit-detail-load --approved-detail-concept-id <id> --approved-detail-type-concept-id <id> --approved-by <reviewer> --approved-at <YYYY-MM-DD> --approved-provenance <reference>
+```
+
+Status: implemented and verified against synthetic SQLite fixtures only
+(`tests/test_visit_detail_postgres_loader.py`, 17 tests). It has not been
+executed against `dev_omop`, and no real VISIT_DETAIL row has been loaded. The
+load gate is still closed because no `visit_detail_concept_id` /
+`visit_detail_type_concept_id` pair is clinically approved (roadmap items F1 and
+F7); with no approval supplied, every candidate stays `pending_validation` and
+the runner refuses to write.
 
 ## Automatic ORBIS catalog binding discovery
 
@@ -822,3 +869,149 @@ No field binding or clinical mapping was automatically verified or approved.
 The remaining source-owner confirmation is the authoritative catalog
 relationship, including whether the observed key is the intended input key and
 which field is the reviewed local-mapping key.
+
+### Focused VISIT status binding probe, 2026-12-18
+
+`ORBIS.fall_status.fallstatus` and candidate catalog 85656 were re-examined with
+a field-scoped read-only run that reused `discover_orbis_catalog_metadata` and
+`discover_source_catalog_key_coverage`, plus three aggregate-only count queries
+against `catalogdef` and `v_catalog_lang`. Every transaction reported
+`transaction_read_only = on`. Only aggregate counts were returned: no source
+values, no catalog keys or labels, no per-code frequency tables, and no patient
+identifiers. No binding was verified and no mapping was approved.
+
+Aggregate key coverage against catalog 85656 (`catalogdef`):
+
+| Measure | Result |
+|---|---:|
+| Non-null source rows | 5,510,370 |
+| Distinct source values | 6 |
+| `dbuid` matched | 0 rows / 0 codes (0% / 0%) |
+| `lid` matched | 5,510,370 rows / 6 codes (100% / 100%) |
+| Matched by neither key | 0 rows / 0 codes |
+| Matched by both keys | 0 codes |
+| Duplicate-key (ambiguous) matches | 0 for `dbuid`, 0 for `lid` |
+
+Against the 2026-12-17 run (5,509,080 rows / 6 codes) the distinct-code set is
+unchanged and 1,290 additional status rows have appeared; the datalake is live,
+and the conclusion is unchanged.
+
+Technical evidence beyond value matching:
+
+- `catalogdef` declares `PRIMARY KEY (dbuid)`. For catalog 85656 both `dbuid`
+  and `lid` are complete and unique across its 9 entries; `cc` is null for every
+  entry. The source column is `integer` (`int4`), has no column comment, and has
+  no foreign key; the only `fall_status` constraint is `PRIMARY KEY
+  (fallstatusid)`, and no structured binding declaration exists.
+- Key shape: `dbuid` is 5-6 characters and `lid` is 1-2 characters, both fully
+  numeric, and `dbuid` never equals `lid` in any entry.
+- Cross-catalog ambiguity: all 9 `lid` codes of catalog 85656 also occur as
+  `lid` in other catalogs (in one case up to 874 others). Across all 6,411
+  catalogs in this datalake, 964 contain at least one of the six observed source
+  codes as `lid`, and 43 catalogs — including 85656 — contain all six. No
+  catalog explains the observed values through `dbuid` (0 catalogs).
+- Resolver feasibility: `orbis.v_catalog_lang` exposes only `de` for catalog
+  85656, with 9 rows and 9 distinct `lid` values, so the existing
+  `OrbisCatalogResolver` would resolve a `lid` lookup to exactly one entry per
+  observed code and a `dbuid` lookup to none.
+
+Interpretation, technical only:
+
+- `dbuid` is excluded as the stored key: the source column does not hold catalog
+  85656 `dbuid` values, and no catalog's `dbuid` set explains the observed
+  values.
+- `lid` is the only remaining viable input key among `dbuid`, `lid`, and `cc`.
+  This remains aggregate value correspondence, not a verified field binding: a
+  100% `lid` match is not catalog-identifying, because 43 catalogs are equally
+  consistent with the same six codes. The data cannot establish that ORBIS
+  designates catalog 85656 for this column, nor that the column is catalog-bound
+  at all rather than using an internal code list.
+- At probe time `mappings/visit_occurrence_mapping.json` was unchanged:
+  `catalog_binding.status` remained `pending`, both visit mappings remained
+  `pending`, and `OrbisCatalogResolver` continued to return `PENDING_REVIEW` for
+  this field by design. No transformation, validation, or load behavior changed.
+  The binding itself was recorded later the same day after the project user
+  confirmed it; see "VISIT catalog binding recorded" below.
+
+Recommended binding configuration at probe time, applicable only after the source
+owner confirmed the catalog relationship and supplied a provenance reference:
+
+```python
+CatalogFieldBinding(
+    source_field="ORBIS.fall_status.fallstatus",
+    catalog_id=85656,
+    input_code_field="lid",
+    mapping_code_field="lid",
+    target_domain="Visit",
+    binding_status="verified",  # keep "pending" until provenance exists
+    binding_provenance="<source-owner confirmation reference>",
+)
+```
+
+`mapping_code_field = "lid"` keeps the existing pending entries, whose
+`source_code` values `1` and `11` are already `lid`-shaped; choosing `dbuid` as
+the mapping key instead would require re-keying those reviewed entries to 5-6
+digit catalog IDs and re-reviewing them.
+
+Requirements open at probe time (the first was answered by the project user on
+2026-12-18; the rest are still open):
+
+- Authoritative confirmation that `fall_status.fallstatus` is bound to catalog
+  85656, and which catalog field is the reviewed local-mapping key. Numeric
+  correspondence against a 9-entry catalog with 1-2 character codes is not
+  sufficient evidence, given 43 catalogs share the same code set.
+- Confirmation of the three catalog entries never observed in the source column
+  (6 distinct codes against 9 entries): inactive statuses, or recorded elsewhere.
+- Language policy: only `de` is localized for catalog 85656 in `v_catalog_lang`.
+- Pin the installed `Visit` vocabulary version (observed live as
+  `Visit 20211216`; the configuration still records `UNVERIFIED`) and obtain the
+  separate clinical approval for 1 to 9202 and 11 to 9201.
+
+### VISIT catalog binding recorded, 2026-12-18
+
+The project user confirmed the field-to-catalog relationship that the probe above
+could support but not prove: `ORBIS.fall_status.fallstatus` is bound to catalog
+85656 and stores catalog `lid` codes, with `lid` as both the input key and the
+reviewed local-mapping key. The decision basis is that confirmation, not numeric
+correspondence; the probe had shown 43 catalogs share the same six codes, so
+aggregate matching was deliberately not treated as verification.
+
+`catalog_binding` in
+[`mappings/visit_occurrence_mapping.json`](../mappings/visit_occurrence_mapping.json)
+now uses the existing `CatalogFieldBinding` fields only, with no schema extension:
+
+| Field | Value |
+|---|---|
+| `status` | `verified` |
+| `input_code_field` | `lid` |
+| `mapping_code_field` | `lid` |
+| `provenance` | project-user confirmation dated 2026-12-18, the aggregate analysis reference (5,510,370 non-null rows, 6 distinct codes, 100% `lid`, 0% `dbuid`), and a pointer to this section; it also states that the confirmation is separate from clinical approval |
+
+`create_visit_catalog_resolver` constructs the `CatalogFieldBinding` from this
+block and continues to supply `target_domain = "Visit"`.
+
+What did not change:
+
+- Both source mappings, 1 to 9202 and 11 to 9201, keep `approval_status:
+  "pending"`. No `reviewed_by` or `reviewed_at` was added, because no clinical
+  reviewer exists and no identity was invented. With the binding now `verified`,
+  the resolver proceeds past the catalog lookup and stops at the registry with
+  `local_mapping_pending_review`, so no concept is applied.
+- No extraction, transformation, validation, or loader code changed.
+  `create_visit_catalog_resolver` and `compare_visit_mapping_shadow` are consumed
+  by tests only, so active PostgreSQL ETL output is unaffected. Nothing was
+  written to the database and no patient-level data was read.
+- `run_orbis_catalog_discovery.py` still reports this field as `pending_review`
+  with confidence `none`, because `discover_catalog_binding` accepts only a
+  structured in-database column declaration as verification evidence and this
+  confirmation came from the project user rather than from schema metadata. The
+  two views intentionally differ: the mapping file is the configured source for
+  the resolver, and the discovery report remains the metadata-evidence view. A
+  future run of the discovery runner must not be read as a reason to revert the
+  binding.
+
+Still required before 1 to 9202 and 11 to 9201 can become `approved`: a named
+clinical reviewer with a review date, a pinned installed `Visit` vocabulary
+version replacing `UNVERIFIED`, and source-owner clarification of the three
+catalog 85656 entries never observed in the source column together with the
+`de`-only localization for that catalog.

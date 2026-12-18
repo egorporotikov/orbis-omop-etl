@@ -4,10 +4,10 @@
   "source_catalog_id": 85656,
   "language": "de",
   "catalog_binding": {
-    "status": "pending",
-    "input_code_field": null,
-    "mapping_code_field": null,
-    "provenance": null
+    "status": "verified",
+    "input_code_field": "lid",
+    "mapping_code_field": "lid",
+    "provenance": "Confirmed by the project user on 2026-12-18: ORBIS.fall_status.fallstatus is bound to catalog 85656 and stores catalog lid codes, with lid as both the input key and the local-mapping key. Supported by read-only PostgreSQL aggregate analysis on 2026-12-18 (5,510,370 non-null source rows, 6 distinct codes, 100% lid coverage, 0% dbuid coverage, no ambiguous or unmatched codes), recorded in docs/README_technical.md under 'Focused VISIT status binding probe, 2026-12-18'. Binding confirmation is separate from clinical approval of the source mappings below, which remain pending."
   },
   "target_concepts": [
     {
@@ -42,7 +42,7 @@
       "source_catalog_id": 85656,
       "target_concept_id": 9202,
       "approval_status": "pending",
-      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog key binding and clinical approval pending",
+      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog lid binding confirmed by the project user on 2026-12-18 (see catalog_binding.provenance); clinical approval still pending and no clinical reviewer is recorded",
       "vocabulary_version": "UNVERIFIED"
     },
     {
@@ -51,7 +51,7 @@
       "source_catalog_id": 85656,
       "target_concept_id": 9201,
       "approval_status": "pending",
-      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog key binding and clinical approval pending",
+      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog lid binding confirmed by the project user on 2026-12-18 (see catalog_binding.provenance); clinical approval still pending and no clinical reviewer is recorded",
       "vocabulary_version": "UNVERIFIED"
     }
   ]

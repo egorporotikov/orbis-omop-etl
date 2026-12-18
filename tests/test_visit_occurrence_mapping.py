@@ -4,7 +4,7 @@ from datetime import date
 import unittest
 
 import pandas as pd
-from sqlalchemy import create_engine
+from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 
 from shared.visit_occurrence_mapping import (
     compare_visit_mapping_shadow,
@@ -26,18 +26,68 @@ class VisitOccurrenceMappingTests(unittest.TestCase):
             }
         )
 
-    def test_config_preserves_existing_codes_and_marks_source_binding_pending(self) -> None:
+    def test_config_records_confirmed_binding_and_unapproved_clinical_mappings(self) -> None:
         mappings = {
             mapping["source_code"]: mapping["target_concept_id"]
             for mapping in self.config["mappings"]
         }
         self.assertEqual(mappings, {"1": 9202, "11": 9201})
-        self.assertEqual(self.config["catalog_binding"]["status"], "pending")
-        self.assertIsNone(self.config["catalog_binding"]["input_code_field"])
-        self.assertTrue(all(mapping["approval_status"] == "pending" for mapping in self.config["mappings"]))
+        binding = self.config["catalog_binding"]
+        self.assertEqual(self.config["source_field"], "ORBIS.fall_status.fallstatus")
+        self.assertEqual(self.config["source_catalog_id"], 85656)
+        self.assertEqual(binding["status"], "verified")
+        self.assertEqual(binding["input_code_field"], "lid")
+        self.assertEqual(binding["mapping_code_field"], "lid")
+        self.assertIn("2026-12-18", binding["provenance"])
+        self.assertTrue(
+            all(mapping["approval_status"] == "pending" for mapping in self.config["mappings"])
+        )
+        self.assertFalse(
+            any(
+                "reviewed_by" in mapping or "reviewed_at" in mapping
+                for mapping in self.config["mappings"]
+            )
+        )
 
-    def test_pending_binding_keeps_all_central_results_unresolved(self) -> None:
+    def test_confirmed_binding_resolves_catalog_without_approving_mappings(self) -> None:
         engine = create_engine("sqlite:///:memory:")
+        metadata = MetaData()
+        catalog = Table(
+            "v_catalog_lang",
+            metadata,
+            Column("catalogid", Integer, nullable=False),
+            Column("dbuid", String, nullable=False),
+            Column("lid", String, nullable=False),
+            Column("cc", String),
+            Column("shorttext", String),
+            Column("longtext", String),
+            Column("lang", String, nullable=False),
+        )
+        metadata.create_all(engine)
+        with engine.begin() as connection:
+            connection.execute(
+                catalog.insert(),
+                [
+                    {
+                        "catalogid": 85656,
+                        "dbuid": "856561",
+                        "lid": "1",
+                        "cc": None,
+                        "shorttext": "synthetic",
+                        "longtext": "synthetic",
+                        "lang": "de",
+                    },
+                    {
+                        "catalogid": 85656,
+                        "dbuid": "8565611",
+                        "lid": "11",
+                        "cc": None,
+                        "shorttext": "synthetic",
+                        "longtext": "synthetic",
+                        "lang": "de",
+                    },
+                ],
+            )
         try:
             resolver = create_visit_catalog_resolver(
                 engine,
@@ -53,9 +103,34 @@ class VisitOccurrenceMappingTests(unittest.TestCase):
         self.assertEqual(summary["matching"], 0)
         self.assertEqual(summary["differing"], 0)
         self.assertEqual(summary["unresolved"], 5)
-        self.assertEqual(summary["unresolved_reasons"]["catalog_field_binding_pending_review"], 3)
+        self.assertEqual(summary["unresolved_reasons"]["local_mapping_pending_review"], 3)
         self.assertEqual(summary["unresolved_reasons"]["unknown_status"], 1)
         self.assertEqual(summary["unresolved_reasons"]["missing_status"], 1)
+        self.assertNotIn("catalog_field_binding_pending_review", summary["unresolved_reasons"])
+
+    def test_pending_binding_still_blocks_before_any_catalog_lookup(self) -> None:
+        config = dict(self.config)
+        config["catalog_binding"] = {
+            "status": "pending",
+            "input_code_field": None,
+            "mapping_code_field": None,
+            "provenance": None,
+        }
+        engine = create_engine("sqlite:///:memory:")
+        try:
+            resolver = create_visit_catalog_resolver(
+                engine,
+                config=config,
+                source_schema="main",
+                target_schema="main",
+            )
+            summary = compare_visit_mapping_shadow(self.candidates, resolver)
+        finally:
+            engine.dispose()
+
+        self.assertEqual(summary["unresolved"], 5)
+        self.assertEqual(summary["unresolved_reasons"]["catalog_field_binding_pending_review"], 3)
+        self.assertNotIn("local_mapping_pending_review", summary["unresolved_reasons"])
 
     def test_shadow_comparison_handles_matches_differences_and_resolution_failures(self) -> None:
         resolver = _SyntheticResolver(

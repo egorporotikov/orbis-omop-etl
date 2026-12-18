@@ -1,6 +1,6 @@
 ORBIS → OMOP CDM v5.4: Entwicklungsfortschritt
 
-Stand: 17.12.2026
+Stand: 18.12.2026
 
 ## Projektstatus und Architektur
 
@@ -41,6 +41,22 @@ Die jüngste aggregierte Analyse der abgeschlossenen Fälle ergab folgende Befü
 
 Die Zuordnungen für `provider_id`, `care_site_id`, `admitted_from`, `discharged_to` und `preceding_visit_occurrence_id` sind noch offen. Ebenfalls ausstehend ist die fachliche Entscheidung, ob `fallnr` anstelle von `fallid` als `visit_source_value` verwendet werden soll. Bis zu einer Freigabe bleiben die bestehenden klinischen Zuordnungen unverändert.
 
+### Katalogbindung `fall_status.fallstatus` (Stand 18.12.2026)
+
+Eine feldsweise, lesende Nachprüfung mit `SHOW transaction_read_only = on` verglich 5.510.370 nicht-leere Quellwerte (6 verschiedene Codes) aggregiert mit Katalog 85656: `dbuid` 0 Zeilen / 0 Codes (0 %), `lid` 5.510.370 Zeilen / 6 Codes (100 %), keine Unmatched-Fälle, keine Mehrdeutigkeiten und keine Übereinstimmungen mit beiden Schlüsseln. Gegenüber dem Stand 17.12.2026 (5.509.080 Zeilen / 6 Codes) ist die Menge der Codes unverändert; der Datalake ist in Bewegung. Es wurden ausschließlich Aggregatwerte ermittelt, keine Quellwerte, Katalogschlüssel, Bezeichnungen oder Patientenidentifikatoren.
+
+Zusätzliche technische Evidenz: `catalogdef` deklariert `PRIMARY KEY (dbuid)`; für Katalog 85656 sind `dbuid` und `lid` über alle 9 Einträge vollständig und eindeutig, `cc` ist durchgehend null. `dbuid` ist 5 bis 6 Stellen lang, `lid` 1 bis 2 Stellen. Die Quellspalte ist `integer`, ohne Spaltenkommentar und ohne Fremdschlüssel. Über alle 6.411 Kataloge des Datalakes hinweg enthalten 964 Kataloge mindestens einen der sechs Codes als `lid` und 43 Kataloge — darunter 85656 — enthalten alle sechs; über `dbuid` erklärt kein Katalog die Werte. In `v_catalog_lang` existiert für Katalog 85656 ausschließlich `de` mit 9 Zeilen und 9 verschiedenen `lid`-Werten, ein `lid`-Lookup löste also eindeutig, ein `dbuid`-Lookup gar nicht.
+
+Damit ist `dbuid` als gespeicherter Schlüssel ausgeschlossen und `lid` der einzige verbleibende Kandidat für das Eingabefeld. Das ist weiterhin eine aggregierte Übereinstimmung der Werte und keine verifizierte Feldbindung: die 100-%-`lid`-Übereinstimmung ist nicht katalogidentifizierend, weil 43 Kataloge zu denselben Codes passen. Ob ORBIS für diese Spalte Katalog 85656 vorsieht, oder ob die Spalte überhaupt kataloggebunden ist, war damit fachlich noch nicht entschieden. An ETL-Logik, Transformation, Validierung und Ladepfad wurde durch die Analyse nichts geändert.
+
+#### Bindung bestätigt und aufgenommen (18.12.2026)
+
+Der Projektnutzer hat anschließend verbindlich bestätigt: `ORBIS.fall_status.fallstatus` ist an Katalog 85656 gebunden und speichert `lid`-Codes; `lid` ist sowohl Eingabe- als auch Mapping-Schlüssel. Diese Bestätigung — nicht die Zahlenübereinstimmung — ist die Entscheidungsgrundlage. `mappings/visit_occurrence_mapping.json` dokumentiert die Bindung in den vorhandenen `CatalogFieldBinding`-Feldern: `status` `verified`, `input_code_field` `lid`, `mapping_code_field` `lid`, `provenance` mit Nutzerbestätigung, Datum 18.12.2026, Aggregatanalyse (5.510.370 Zeilen, 6 Codes, 100 % `lid`, 0 % `dbuid`) und Verweis auf `docs/README_technical.md`. Das Schema wurde nicht erweitert.
+
+Unverändert bleiben die Quellzuordnungen 1 zu 9202 und 11 zu 9201 mit `approval_status` `pending`; es wurden kein `reviewed_by` und kein `reviewed_at` gesetzt, weil keine klinische Freigabeperson existiert — es wurde keine Identität erfunden. Der Resolver läuft jetzt bis zum Local-Mapping und endet dort mit `PENDING_REVIEW` (`local_mapping_pending_review`); es wird weiterhin kein Concept angewendet. Extraktions-, Transformations-, Validierungs- und Ladekode sind unberührt, die Resolver-Funktionen werden nur von Tests genutzt. Es wurde nichts in der Datenbank geschrieben und keine patientenbezogenen Daten gelesen. Bewusste Abweichung: `run_orbis_catalog_discovery.py` meldet weiterhin `pending_review` mit Konfidenz `none`, weil die automatische Entdeckung nur eine strukturierte Spaltendeklaration in der Datenbank als Verifikationsbeweis akzeptiert und die Bestätigung extern erfolgt ist. Die Mapping-Datei ist die konfigurierte Quelle für den Resolver; ein Discovery-Bericht ist kein Grund, die Bindung zurückzunehmen.
+
+Offen für eine Freigabe von 1 zu 9202 und 11 zu 9201: benannte klinische Freigabeperson mit Datum, pinning der installierten `Visit`-Version (statt `UNVERIFIED`) sowie die Klärung der drei Katalogeinträge, die in der Quellspalte nie auftreten, und der `de`-Lokalisierung von Katalog 85656.
+
 ## Falltypregeln: Vorschlag und implementiertes Verhalten
 
 Die folgende Regelkonfiguration ist als vorgeschlagene fachliche Einordnung zu verstehen. Sie ist nicht gleichbedeutend mit vollständig implementierter oder freigegebener ETL-Logik:
@@ -60,19 +76,24 @@ Implementiert ist derzeit die Beschränkung der regulären VISIT_OCCURRENCE-Ausw
 
 Die experimentelle PostgreSQL-Extraktion ist implementiert. Die Transformation erzeugt alle 19 OMOP-VISIT_DETAIL-Spalten; Prüfungen der übergeordneten VISIT- und PERSON-Referenzen sind vorhanden.
 
-Der letzte Live-Prototyp verarbeitete 50 Quelldatensätze: 50 Datensätze warteten auf die fachliche Freigabe der Concepts, 0 Datensätze waren technisch ungültig und 0 Datensätze waren ladebereit. Ein VISIT_DETAIL-PostgreSQL-Loader ist noch nicht implementiert. Auch die klinische Concept-Zuordnung steht weiterhin aus.
+Der letzte Live-Prototyp verarbeitete 50 Quelldatensätze: 50 Datensätze warteten auf die fachliche Freigabe der Concepts, 0 Datensätze waren technisch ungültig und 0 Datensätze waren ladebereit. Die klinische Concept-Zuordnung steht weiterhin aus.
+
+Stand 18.12.2026: Ein transaktionaler VISIT_DETAIL-Loader (`load/visit_detail_load.py`) ist implementiert. Er prüft die 19-Spalten-Schnittstelle, normalisierte Ganzzahlen im vorzeichenbehafteten 32-Bit-Bereich, Pflichtfelder, Gültigkeit der Concepts gegen die installierte Vocabulary (Domain und Standard-Flag), lehnt Konzept 0 ab, behandelt eine vorhandene Ziel-ID als Konflikt und nie als Update und schreibt in einer Transaktion mit Rollback. Vor jedem Insert wird verlangt, dass `person_id` in der Ziel-PERSON und `visit_occurrence_id` in der Ziel-VISIT_OCCURRENCE vorhanden ist; die Elternbesuch-Zeile muss also zuerst geladen sein. Der Runner ergänzt den Einzeldatensatzpfad mit `--visit-detail-id`, `--row-limit 1`, `--end-to-end-dry-run`, `--execute` und `--authorize-single-visit-detail-load`; Schreiben benötigt zusätzlich eine freigegebene Concept-Paarung inklusive Freigabeperson, Datum und Provenienz (alle fünf Angaben, nie erschlossen).
+
+Verifiziert ist dieser Loader ausschließlich über synthetische In-Memory-SQLite-Tests (`tests/test_visit_detail_postgres_loader.py`, 17 Tests). Er wurde noch nicht gegen `dev_omop` ausgeführt, und es wurde kein realer VISIT_DETAIL-Datensatz geladen. Das Load-Gate bleibt geschlossen, da kein Concept-Paar fachlich freigegeben ist (Roadmap F1 und F7): ohne Freigabe bleibt jeder Kandidat `pending_validation` und der Runner verweigert den Schreibvorgang.
 
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 152 bestandene Tests (`unittest discover`, ohne databankabhängige Opt-in-Integrationstests). Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 170 bestandene Tests (`unittest discover`, ohne databankabhängige Opt-in-Integrationstests; `python -m pytest tests` meldet zusätzlich 11 übersprungene Opt-in-Tests). Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader ist nur synthetisch verifiziert. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 ## Offene Punkte und nächste Schritte
 
-1. Klinische Concept-Zuordnung für VISIT_DETAIL vervollständigen und fachlich freigeben.
-2. Anwesenheitsintervalle von VISIT_DETAIL gegen die jeweiligen übergeordneten VISIT-Zeiträume validieren.
-3. Einen transaktionalen VISIT_DETAIL-PostgreSQL-Loader implementieren.
-4. Eine kontrollierte Einzelbeladung von VISIT_DETAIL mit synthetischen und anschließend freigegebenen Testdaten prüfen.
-5. Referenzielle Integrität zwischen VISIT_DETAIL, VISIT_OCCURRENCE und PERSON verifizieren.
+1. Klinische Concept-Zuordnung für VISIT_DETAIL vervollständigen und fachlich freigeben (blockiert den realen VISIT_DETAIL-Load; Roadmap F1).
+2. Anwesenheitsintervalle von VISIT_DETAIL gegen die jeweiligen übergeordneten VISIT-Zeiträume validieren: implementiert und synthetisch getestet (Intervall außerhalb der ElternZeiten ist ungültig, unvollständige ElternDaten bleiben `pending_review`).
+3. Einen transaktionalen VISIT_DETAIL-PostgreSQL-Loader implementieren: implementiert (`load/visit_detail_load.py`), verifiziert ausschließlich mit synthetischen SQLite-Tests.
+4. Eine kontrollierte Einzelbeladung von VISIT_DETAIL prüfen: noch offen, weil die Freigabe des Concept-Paars fehlt; anschließend ist die Reihenfolge Elternbesuch vor Detail zu beachten.
+5. Referenzielle Integrität zwischen VISIT_DETAIL, VISIT_OCCURRENCE und PERSON verifizieren: Vor-Insert-Prüfung gegen die Zieltabellen ist implementiert; die Verifizierung gegen `dev_omop` steht aus.
 6. Integrationstests für alle drei unabhängigen Pipelines vervollständigen.
 7. Die noch offenen optionalen VISIT_OCCURRENCE-Zuordnungen sowie die Verwendung von `fallnr` als `visit_source_value` fachlich entscheiden.
 8. Vor einer produktionsweiten Beladung Umfang, Laufzeit, Wiederanlauf und Datenqualitätskontrollen gesondert testen.
+9. Die Katalogbindung `fall_status.fallstatus` (Katalog 85656, `lid`) ist seit 18.12.2026 bestätigt und dokumentiert; offen sind die klinische Freigabe von 1 zu 9202 und 11 zu 9201 durch eine benannte Freigabeperson, das Pinning der `Visit`-Vocabulary-Version sowie die Klärung der drei in der Quelle nie auftretenden Katalogeinträge.
