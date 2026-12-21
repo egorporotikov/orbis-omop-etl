@@ -1,9 +1,11 @@
 """Run the aggregate, read-only CARE_SITE reconciliation for ORBIS orga units."""
 
 import argparse
+import json
 import logging
 import sys
 from dataclasses import dataclass
+from typing import Any
 
 import pandas as pd
 from sqlalchemy.engine import Engine
@@ -105,12 +107,49 @@ def log_care_site_reconciliation(
     )
 
 
+def log_care_site_mapping_report(
+    logger: logging.Logger,
+    engine: Engine | None,
+    target_schema: str,
+) -> dict[str, Any]:
+    """Log the central CARE_SITE mapping state (read-only, applies nothing).
+
+    With an engine the configured concepts and the Place of Service vocabulary are checked against the
+    installed vocabulary; without one the offline report is still complete. Nothing here can write.
+    """
+    from shared.care_site_mapping import resolve_care_site_mapping
+
+    concept_lookup = None
+    vocabulary_repository = None
+    if engine is not None:
+        from shared.vocabulary import ConceptLookup, VocabularyRepository
+
+        vocabulary_repository = VocabularyRepository(engine, schema=target_schema)
+        concept_lookup = ConceptLookup(vocabulary_repository)
+    resolved = resolve_care_site_mapping(
+        concept_lookup,
+        vocabulary_repository,
+    )
+    report = resolved.as_report()
+    logger.info("CARE_SITE mapping report %s", json.dumps(report, default=str))
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--levels",
         default=",".join(DEFAULT_CARE_SITE_LEVELS),
         help="Comma-separated orga levels: department, station, bed, room.",
+    )
+    parser.add_argument(
+        "--mapping-report",
+        action="store_true",
+        help=(
+            "Also report the central CARE_SITE mapping configuration (mappings/"
+            "care_site_mapping.json): identity mapping, level rules, pending concept candidates and "
+            "the blockers that keep concepts unapplied. Read-only, applies nothing."
+        ),
     )
     parser.add_argument("--batch-size", type=int, default=DEFAULT_POSTGRES_BATCH_SIZE)
     parser.add_argument(
@@ -145,6 +184,8 @@ def main() -> int:
             max_units=max_units,
         )
         log_care_site_reconciliation(result, LOGGER)
+        if args.mapping_report:
+            log_care_site_mapping_report(LOGGER, engine, settings.target_schema)
         return 0 if result.clean else 2
     except (OSError, ValueError, SQLAlchemyError, pd.errors.ParserError) as exc:
         LOGGER.error("CARE_SITE reconciliation failed (%s)", type(exc).__name__)

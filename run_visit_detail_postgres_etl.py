@@ -23,12 +23,19 @@ from load.visit_detail_load import VisitDetailLoadResult, load_visit_detail
 from reporting.visit_detail_report import log_visit_detail_quality_diagnostics
 from shared.db_engine import database_engine
 from shared.visit_detail_mapping import (
+    MAPPING_MODE_APPROVED,
+    MAPPING_MODES,
+    MAPPING_MODE_SHADOW,
     create_visit_detail_catalog_resolver,
     load_visit_detail_mapping_config,
+    resolve_approved_visit_detail_concepts,
+    resolve_mapping_mode,
     summarize_visit_detail_mapping_shadow,
 )
 from shared.vocabulary import ConceptLookup, VocabularyRepository
+from shared.visit_occurrence_mapping import resolve_approved_visit_concept_rules
 from transform.visit_detail_transform import (
+    CARE_SITE_RULE_DEFAULT,
     CARE_SITE_ORG_COLUMNS,
     CARE_SITE_RULE_NONE,
     OMOP_VISIT_DETAIL_COLUMNS,
@@ -37,6 +44,7 @@ from transform.visit_detail_transform import (
     transform_visit_detail_candidates,
 )
 from transform.visit_occurrence_transform import (
+    ApprovedVisitConceptRules,
     is_omop_integer,
     parse_integer,
     transform_visit_occurrence,
@@ -70,17 +78,26 @@ def _run_visit_detail_pipeline(
     batch_size: int,
     row_limit: int | None,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
-    care_site_rule: str = CARE_SITE_RULE_NONE,
+    care_site_rule: str = CARE_SITE_RULE_DEFAULT,
     fall_ids: list[int] | None = None,
     detail_ids: list[int] | None = None,
     attendance_records: pd.DataFrame | None = None,
     shadow_observer: Callable[[pd.DataFrame], None] | None = None,
+    visit_rules: ApprovedVisitConceptRules | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Extract attendance rows and their parent visits, transform, and validate.
 
     ``shadow_observer`` receives the transformed candidate frame before validation. It is
     observation only: it never changes candidate values, approved concepts, or the return value.
+
+    ``visit_rules`` classifies the parent visits the details are validated against. Parent
+    classification is a reviewer-approved decision too, so it is never defaulted here.
     """
+    if visit_rules is None:
+        raise ValueError(
+            "VISIT_DETAIL parent visits require approved VISIT concept rules; they are resolved "
+            "from the mapping registry and are never defaulted"
+        )
     falls, fall_statuses = extract_visit_occurrence_postgres(
         engine,
         source_schema=source_schema,
@@ -92,10 +109,12 @@ def _run_visit_detail_pipeline(
     visit_candidates, visit_status_records = transform_visit_occurrence(
         falls,
         fall_statuses,
+        rules=visit_rules,
     )
     valid_parent_visits, parent_quality = validate_visit_occurrence(
         visit_candidates,
         visit_status_records,
+        rules=visit_rules,
     )
 
     if attendance_records is None:
@@ -140,8 +159,9 @@ def run_visit_detail_postgres_etl(
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
-    care_site_rule: str = CARE_SITE_RULE_NONE,
+    care_site_rule: str = CARE_SITE_RULE_DEFAULT,
     shadow_observer: Callable[[pd.DataFrame], None] | None = None,
+    visit_rules: ApprovedVisitConceptRules | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Validate detail intervals against in-memory transformed parent visits."""
     _, _, load_ready, pending, quality_records = _run_visit_detail_pipeline(
@@ -153,6 +173,7 @@ def run_visit_detail_postgres_etl(
         approved_concepts=approved_concepts,
         care_site_rule=care_site_rule,
         shadow_observer=shadow_observer,
+        visit_rules=visit_rules,
     )
     return load_ready, pending, quality_records
 
@@ -164,8 +185,9 @@ def run_visit_detail_mapping_shadow(
     target_schema: str = "dev_omop",
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
-    care_site_rule: str = CARE_SITE_RULE_NONE,
+    care_site_rule: str = CARE_SITE_RULE_DEFAULT,
     mapping_config: dict[str, Any] | None = None,
+    visit_rules: ApprovedVisitConceptRules | None = None,
 ) -> dict[str, Any]:
     """Report shared-vocabulary mapping status for the same rows, without applying anything.
 
@@ -193,6 +215,7 @@ def run_visit_detail_mapping_shadow(
         row_limit=row_limit,
         care_site_rule=care_site_rule,
         shadow_observer=observe,
+        visit_rules=visit_rules,
     )
     report = reports[0] if reports else summarize_visit_detail_mapping_shadow(
         pd.DataFrame(
@@ -244,7 +267,8 @@ def run_visit_detail_end_to_end_dry_run(
     target_schema: str = "dev_omop",
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
-    care_site_rule: str = CARE_SITE_RULE_NONE,
+    care_site_rule: str = CARE_SITE_RULE_DEFAULT,
+    visit_rules: ApprovedVisitConceptRules | None = None,
 ) -> VisitDetailPostgresLoadResult:
     """Resolve one selected attendance row and check target references without writing."""
     _validate_single_detail_id(visit_detail_id)
@@ -279,6 +303,7 @@ def run_visit_detail_end_to_end_dry_run(
         fall_ids=[fall_id],
         detail_ids=[visit_detail_id],
         attendance_records=attendance,
+        visit_rules=visit_rules,
     )
     return VisitDetailPostgresLoadResult(
         source_attendance_records=len(attendance),
@@ -302,7 +327,8 @@ def run_visit_detail_single_load(
     target_schema: str = "dev_omop",
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     approved_concepts: ApprovedVisitDetailConcepts | None = None,
-    care_site_rule: str = CARE_SITE_RULE_NONE,
+    care_site_rule: str = CARE_SITE_RULE_DEFAULT,
+    visit_rules: ApprovedVisitConceptRules | None = None,
 ) -> VisitDetailPostgresLoadResult:
     """Load exactly one selected attendance row after explicit authorization."""
     _validate_single_detail_id(visit_detail_id)
@@ -314,6 +340,11 @@ def run_visit_detail_single_load(
         raise ValueError(
             "single-attendance VISIT_DETAIL execution requires a reviewed approved "
             "concept pair; nothing is auto-approved"
+        )
+    if visit_rules is None:
+        raise ValueError(
+            "single-attendance VISIT_DETAIL execution requires approved VISIT concept rules "
+            "for its parent visit; nothing is defaulted"
         )
 
     attendance = _select_single_attendance(
@@ -339,6 +370,7 @@ def run_visit_detail_single_load(
         fall_ids=[fall_id],
         detail_ids=[visit_detail_id],
         attendance_records=attendance,
+        visit_rules=visit_rules,
     )
     if len(falls) != 1 or len(load_ready) != 1:
         raise ValueError(
@@ -431,17 +463,25 @@ def _attach_transformed_parents(
     )
 
 
+_APPROVAL_FLAGS = (
+    "approved_detail_concept_id",
+    "approved_detail_type_concept_id",
+    "approved_by",
+    "approved_at",
+    "approved_provenance",
+)
+
+
+def approval_flag_values(args: argparse.Namespace) -> tuple[object, ...]:
+    """The five manual approval flags as given, so a caller can check them without inferring."""
+    return tuple(getattr(args, flag, None) for flag in _APPROVAL_FLAGS)
+
+
 def build_approved_concepts(
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
 ) -> ApprovedVisitDetailConcepts | None:
-    values = (
-        args.approved_detail_concept_id,
-        args.approved_detail_type_concept_id,
-        args.approved_by,
-        args.approved_at,
-        args.approved_provenance,
-    )
+    values = approval_flag_values(args)
     if all(value is None for value in values):
         return None
     if any(value is None for value in values):
@@ -512,10 +552,10 @@ def main() -> int:
     )
     parser.add_argument(
         "--care-site-rule",
-        default=CARE_SITE_RULE_NONE,
+        default=CARE_SITE_RULE_DEFAULT,
         help=(
-            "Organization level for care_site_id: none (default), station, department, "
-            "or station_then_department. Unresolvable units stay null."
+            "Organization level for care_site_id: station_then_department (default, decision "
+            "CS-D2), none, station, or department. Unresolvable units stay null."
         ),
     )
     parser.add_argument(
@@ -524,6 +564,16 @@ def main() -> int:
         help=(
             "Read-only shadow report of the shared vocabulary mapping engine for the same "
             "aggregate rows. Applies no concepts and cannot be combined with --execute."
+        ),
+    )
+    parser.add_argument(
+        "--mapping-mode",
+        choices=MAPPING_MODES,
+        default=MAPPING_MODE_SHADOW,
+        help=(
+            "shadow (default) resolves nothing into the pipeline, as before; approved resolves "
+            "the concept pair automatically from the mapping registry and the installed "
+            "vocabulary and refuses to run while any mapping is pending."
         ),
     )
     args = parser.parse_args()
@@ -541,6 +591,22 @@ def main() -> int:
         parser.error("--visit-detail-id requires --row-limit 1")
     if args.mapping_shadow and args.visit_detail_id is not None:
         parser.error("--mapping-shadow reports the aggregate path; omit --visit-detail-id")
+    try:
+        mapping_mode = resolve_mapping_mode(args.mapping_mode)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if mapping_mode == MAPPING_MODE_APPROVED and args.mapping_shadow:
+        parser.error(
+            "--mapping-mode approved applies resolved concepts, --mapping-shadow applies "
+            "nothing; choose one"
+        )
+    if mapping_mode == MAPPING_MODE_APPROVED and any(
+        value is not None for value in approval_flag_values(args)
+    ):
+        parser.error(
+            "--mapping-mode approved reads the approval from the mapping registry only; "
+            "the --approved-* flags are the separate manual path and are never merged into it"
+        )
     approved_concepts = build_approved_concepts(args, parser)
     try:
         care_site_rule = resolve_care_site_rule(args.care_site_rule)
@@ -551,6 +617,36 @@ def main() -> int:
     try:
         settings = load_settings()
         with database_engine(settings) as engine:
+            try:
+                visit_resolved = resolve_approved_visit_concept_rules(
+                    engine, target_schema=settings.target_schema
+                )
+            except ValueError as exc:
+                LOGGER.error(
+                    "VISIT_OCCURRENCE approved mapping mode refused, so parent visits cannot "
+                    "be classified: %s", exc
+                )
+                return 1
+            visit_rules = visit_resolved.rules
+            LOGGER.info(
+                "VISIT_OCCURRENCE parent-visit concepts resolved: %s",
+                json.dumps(visit_resolved.as_report(), sort_keys=True, default=str),
+            )
+            if mapping_mode == MAPPING_MODE_APPROVED:
+                try:
+                    resolved = resolve_approved_visit_detail_concepts(
+                        engine,
+                        target_schema=settings.target_schema,
+                    )
+                except ValueError as exc:
+                    LOGGER.error("VISIT_DETAIL approved mapping mode refused: %s", exc)
+                    return 1
+                approved_concepts = resolved.approvals
+                LOGGER.info(
+                    "VISIT_DETAIL approved mapping resolved: %s",
+                    json.dumps(resolved.as_report(), sort_keys=True, default=str),
+                )
+
             if args.visit_detail_id is not None:
                 result = (
                     run_visit_detail_single_load(
@@ -562,6 +658,7 @@ def main() -> int:
                         batch_size=args.batch_size,
                         approved_concepts=approved_concepts,
                         care_site_rule=care_site_rule,
+                        visit_rules=visit_rules,
                     )
                     if args.execute
                     else run_visit_detail_end_to_end_dry_run(
@@ -572,6 +669,7 @@ def main() -> int:
                         batch_size=args.batch_size,
                         approved_concepts=approved_concepts,
                         care_site_rule=care_site_rule,
+                        visit_rules=visit_rules,
                     )
                 )
                 LOGGER.info(
@@ -595,6 +693,7 @@ def main() -> int:
                     batch_size=args.batch_size,
                     row_limit=args.row_limit,
                     care_site_rule=care_site_rule,
+                    visit_rules=visit_rules,
                 )
                 LOGGER.info(
                     "VISIT_DETAIL mapping shadow report: %s",
@@ -617,6 +716,7 @@ def main() -> int:
                 row_limit=args.row_limit,
                 approved_concepts=approved_concepts,
                 care_site_rule=care_site_rule,
+                visit_rules=visit_rules,
             )
             log_visit_detail_quality_diagnostics(quality_records, LOGGER)
             LOGGER.info(

@@ -6,6 +6,7 @@ connection, never read .env, and assert that the command cannot write.
 
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 import pandas as pd
@@ -14,6 +15,7 @@ import run_all_postgres_etl as orchestrator
 from config.settings import Settings
 from run_person_postgres_etl import PersonPostgresDryRunResult
 import shared.db_engine as db_engine_module
+from synthetic_visit_rules import approved_visit_rules
 from shared.db_engine import database_engine
 
 
@@ -25,9 +27,24 @@ def _context(**overrides):
         "row_limit": 50,
         "care_site_rule": "none",
         "approved_concepts": None,
+        "visit_rules": approved_visit_rules(),
     }
     values.update(overrides)
     return orchestrator.StageContext(**values)
+
+
+def _care_site_resolution(**overrides):
+    """Synthetic CS-D9 resolution: a rule id plus aggregate states, never per-record data."""
+    values = {
+        "rule": SimpleNamespace(rule_id="CS-D9"),
+        "assignments": None,
+        "state_summary": {"first_valid_station": 2, "no_attendance_rows": 1},
+        "reason": None,
+        "attendance_row_count": 9,
+        "verified_unit_count": 3,
+    }
+    values.update(overrides)
+    return values
 
 
 def _settings() -> Settings:
@@ -204,6 +221,7 @@ class StageDetailTests(unittest.TestCase):
         self.original = {
             "person": orchestrator.run_person_postgres_end_to_end_dry_run,
             "visit": orchestrator.run_visit_occurrence_postgres_etl,
+            "visit_pipeline": orchestrator.run_visit_occurrence_postgres_pipeline,
             "detail": orchestrator.run_visit_detail_postgres_etl,
             "diagnostics": orchestrator.log_visit_detail_quality_diagnostics,
         }
@@ -212,6 +230,7 @@ class StageDetailTests(unittest.TestCase):
     def _restore(self) -> None:
         orchestrator.run_person_postgres_end_to_end_dry_run = self.original["person"]
         orchestrator.run_visit_occurrence_postgres_etl = self.original["visit"]
+        orchestrator.run_visit_occurrence_postgres_pipeline = self.original["visit_pipeline"]
         orchestrator.run_visit_detail_postgres_etl = self.original["detail"]
         orchestrator.log_visit_detail_quality_diagnostics = self.original["diagnostics"]
 
@@ -258,14 +277,42 @@ class StageDetailTests(unittest.TestCase):
                     "record_status": ["included", "rejected", "included"],
                 }
             )
-            return visits, quality
+            return pd.DataFrame(), visits, quality, _care_site_resolution()
 
-        orchestrator.run_visit_occurrence_postgres_etl = fake_run
+        orchestrator.run_visit_occurrence_postgres_pipeline = fake_run
         detail = orchestrator._visit_occurrence_stage(None, _context(row_limit=25))
 
         self.assertIn("valid_visits=3", detail)
         self.assertIn("rejected_falls=1", detail)
         self.assertIn("row_limit=25", detail)
+        self.assertIn("care_site_rule=CS-D9", detail)
+        self.assertIn("care_site_from_first_station=2", detail)
+
+    def test_visit_stage_refuses_without_approved_rules(self) -> None:
+        def unreachable(engine, **kwargs):  # pragma: no cover - must never run
+            raise AssertionError("the visit stage must not run without approved rules")
+
+        orchestrator.run_visit_occurrence_postgres_etl = unreachable
+        orchestrator.run_visit_occurrence_postgres_pipeline = unreachable
+
+        with self.assertRaisesRegex(ValueError, "engine or a concept lookup"):
+            orchestrator._visit_occurrence_stage(None, _context(visit_rules=None))
+
+    def test_visit_stage_names_the_registry_it_resolved_from(self) -> None:
+        def fake_run(engine, **kwargs):
+            return (
+                pd.DataFrame(),
+                pd.DataFrame({"visit_occurrence_id": [1]}),
+                pd.DataFrame({"record_type": ["fall"], "record_status": ["included"]}),
+                _care_site_resolution(),
+            )
+
+        orchestrator.run_visit_occurrence_postgres_pipeline = fake_run
+        detail = orchestrator._visit_occurrence_stage(None, _context(row_limit=5))
+
+        self.assertIn("mapping_mode=approved", detail)
+        self.assertIn("concepts_from=local_mapping_registry", detail)
+        self.assertIn("approved_by=synthetic-reviewer", detail)
 
     def test_detail_stage_reports_the_approval_gate(self) -> None:
         quality = pd.DataFrame({"record_type": [], "record_status": []})

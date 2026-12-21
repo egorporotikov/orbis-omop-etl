@@ -68,7 +68,11 @@ def summarize_visit_detail_quality(
         "care_site_from_station": int(units.eq("station").sum()),
         "care_site_from_department": int(units.eq("department").sum()),
         "care_site_unit_absent": int(units.eq("unit_absent").sum()),
-        "care_site_unit_unusable": int(units.eq("unit_unusable").sum()),
+        # CS-D3: the negative placeholder is its own data-quality cause, never a hidden sub-case
+        "care_site_negative_unit_placeholder": int(
+            units.eq("negative_unit_placeholder").sum()
+        ),
+        "care_site_unit_out_of_range": int(units.eq("unit_out_of_range").sum()),
     }
     grouped_counts = (
         quality_records.groupby(list(DIAGNOSTIC_GROUP_COLUMNS), dropna=False)

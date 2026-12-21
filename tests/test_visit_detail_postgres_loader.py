@@ -24,6 +24,7 @@ from run_visit_detail_postgres_etl import (
 )
 from transform.visit_detail_transform import OMOP_VISIT_DETAIL_COLUMNS
 from transform.visit_occurrence_transform import OMOP_VISIT_OCCURRENCE_COLUMNS
+from synthetic_visit_rules import approved_visit_rules
 from validation.visit_detail_validation import ApprovedVisitDetailConcepts
 
 
@@ -497,6 +498,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             3001,
             source_schema="main",
             target_schema="main",
+            visit_rules=approved_visit_rules(),
+
         )
 
         self.assertEqual(result.source_attendance_records, 1)
@@ -513,6 +516,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             4004,
             source_schema="main",
             target_schema="main",
+            visit_rules=approved_visit_rules(),
+
         )
 
         self.assertEqual(result.source_attendance_records, 0)
@@ -529,6 +534,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
                 3001,
                 source_schema="main",
                 target_schema="main",
+                visit_rules=approved_visit_rules(),
+
                 approved_concepts=DETAIL_CONCEPTS,
             )
         with self.assertRaisesRegex(ValueError, "approved"):
@@ -538,6 +545,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
                 authorized=True,
                 source_schema="main",
                 target_schema="main",
+                visit_rules=approved_visit_rules(),
+
             )
         self.assertEqual(self._target_ids(), [])
 
@@ -550,6 +559,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
                 authorized=True,
                 source_schema="main",
                 target_schema="main",
+                visit_rules=approved_visit_rules(),
+
                 approved_concepts=DETAIL_CONCEPTS,
             )
         self.assertEqual(self._target_ids(), [])
@@ -557,12 +568,16 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
     def test_single_detail_runner_loads_after_parent_is_loaded(self) -> None:
         self._seed_source()
         self._load_parent()
+        # the decided default rule carries the station unit, so the target must hold it
+        self._seed_care_site(7001)
         result = run_visit_detail_single_load(
             self.engine,
             3001,
             authorized=True,
             source_schema="main",
             target_schema="main",
+            visit_rules=approved_visit_rules(),
+
             approved_concepts=DETAIL_CONCEPTS,
         )
 
@@ -598,6 +613,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
                 authorized=True,
                 source_schema="main",
                 target_schema="main",
+                visit_rules=approved_visit_rules(),
+
                 approved_concepts=DETAIL_CONCEPTS,
                 care_site_rule="station_then_department",
             )
@@ -609,6 +626,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             3001,
             source_schema="main",
             target_schema="main",
+            visit_rules=approved_visit_rules(),
+
             approved_concepts=DETAIL_CONCEPTS,
             care_site_rule="station_then_department",
         )
@@ -622,6 +641,8 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             authorized=True,
             source_schema="main",
             target_schema="main",
+            visit_rules=approved_visit_rules(),
+
             approved_concepts=DETAIL_CONCEPTS,
             care_site_rule="station_then_department",
         )
@@ -639,13 +660,50 @@ class VisitDetailPostgresLoaderTests(unittest.TestCase):
             authorized=True,
             source_schema="main",
             target_schema="main",
+            visit_rules=approved_visit_rules(),
+
             approved_concepts=DETAIL_CONCEPTS,
+            care_site_rule="none",
         )
 
         self.assertEqual(loaded.load_result.loaded_rows, 1)
         with self.engine.connect() as connection:
             inserted = connection.execute(select(self.detail)).mappings().one()
         self.assertIsNone(inserted["care_site_id"])
+
+    def test_runner_default_fills_care_site_from_the_station(self) -> None:
+        # Decision CS-D2: the default rule is station_then_department, so a default run carries the
+        # station unit and the loader still requires it to exist in target CARE_SITE.
+        self._seed_source()
+        self._load_parent()
+        with self.assertRaisesRegex(ValueError, "absent from target CARE_SITE"):
+            run_visit_detail_single_load(
+                self.engine,
+                3001,
+                authorized=True,
+                source_schema="main",
+                target_schema="main",
+                visit_rules=approved_visit_rules(),
+
+                approved_concepts=DETAIL_CONCEPTS,
+            )
+        self.assertEqual(self._target_ids(), [])
+
+        self._seed_care_site(7001)
+        loaded = run_visit_detail_single_load(
+            self.engine,
+            3001,
+            authorized=True,
+            source_schema="main",
+            target_schema="main",
+            visit_rules=approved_visit_rules(),
+
+            approved_concepts=DETAIL_CONCEPTS,
+        )
+        self.assertEqual(loaded.load_result.loaded_rows, 1)
+        with self.engine.connect() as connection:
+            inserted = connection.execute(select(self.detail)).mappings().one()
+        self.assertEqual(inserted["care_site_id"], 7001)
 
 
 if __name__ == "__main__":

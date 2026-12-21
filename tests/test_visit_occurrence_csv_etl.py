@@ -9,6 +9,7 @@ import pandas as pd
 
 from extract.visit_occurrence_csv_extract import extract_visit_occurrence_csv
 from run_visit_occurrence_csv_etl import run_visit_occurrence_csv_etl
+from synthetic_visit_rules import approved_visit_rules
 from transform.visit_occurrence_transform import (
     OMOP_VISIT_OCCURRENCE_COLUMNS,
     transform_visit_occurrence,
@@ -73,9 +74,12 @@ class VisitOccurrenceCsvEtlTests(unittest.TestCase):
                 "fallstatusid": ["1", "11", "11", "1", "3"],
             }
         )
-        candidates, status_records = transform_visit_occurrence(falls, statuses)
+        rules = approved_visit_rules()
+        candidates, status_records = transform_visit_occurrence(
+            falls, statuses, rules=rules
+        )
 
-        visits, report = validate_visit_occurrence(candidates, status_records)
+        visits, report = validate_visit_occurrence(candidates, status_records, rules=rules)
 
         self.assertEqual(len(candidates), 4)
         self.assertEqual(visits["visit_occurrence_id"].tolist(), [101, 102])
@@ -174,9 +178,12 @@ class VisitOccurrenceCsvEtlTests(unittest.TestCase):
                 "fallstatusid": ["11"] * 12 + ["invalid", "1"],
             }
         )
-        candidates, status_records = transform_visit_occurrence(falls, statuses)
+        rules = approved_visit_rules()
+        candidates, status_records = transform_visit_occurrence(
+            falls, statuses, rules=rules
+        )
 
-        visits, report = validate_visit_occurrence(candidates, status_records)
+        visits, report = validate_visit_occurrence(candidates, status_records, rules=rules)
 
         fall_report = report.loc[report["record_type"] == "fall"]
         self.assertTrue(visits.empty)
@@ -349,8 +356,11 @@ class VisitOccurrenceCsvEtlTests(unittest.TestCase):
             }
         )
 
-        candidates, status_records = transform_visit_occurrence(falls, statuses)
-        visits, report = validate_visit_occurrence(candidates, status_records)
+        rules = approved_visit_rules()
+        candidates, status_records = transform_visit_occurrence(
+            falls, statuses, rules=rules
+        )
+        visits, report = validate_visit_occurrence(candidates, status_records, rules=rules)
 
         fall_report = report.loc[report["record_type"] == "fall"]
         self.assertEqual(visits["visit_occurrence_id"].tolist(), [301])

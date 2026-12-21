@@ -272,8 +272,34 @@ class ChainStageTests(unittest.TestCase):
             Column("invalid_reason", String),
             schema="main",
         )
+        self.vocabulary = Table(
+            "vocabulary",
+            metadata,
+            Column("vocabulary_id", String, primary_key=True),
+            Column("vocabulary_name", String, nullable=False),
+            Column("vocabulary_reference", String),
+            Column("vocabulary_version", String),
+            schema="main",
+        )
         metadata.create_all(self.engine)
         with self.engine.begin() as connection:
+            connection.execute(
+                self.vocabulary.insert(),
+                [
+                    {
+                        "vocabulary_id": "Visit",
+                        "vocabulary_name": "synthetic Visit",
+                        "vocabulary_reference": None,
+                        "vocabulary_version": "Visit 20211216",
+                    },
+                    {
+                        "vocabulary_id": "Type Concept",
+                        "vocabulary_name": "synthetic Type Concept",
+                        "vocabulary_reference": None,
+                        "vocabulary_version": "Type Concept 20260202",
+                    },
+                ],
+            )
             connection.execute(
                 self.concept.insert(),
                 [
@@ -590,7 +616,7 @@ class ChainStageTests(unittest.TestCase):
         self.assertEqual(outcome.status, "failed")
         self.assertIn("target_care_site_rows=0", outcome.detail)
 
-    def test_pending_concept_approval_keeps_the_gate_closed(self) -> None:
+    def test_signed_registry_still_loads_nothing_in_default_shadow_mode(self) -> None:
         self._seed_chain()
         outcomes, context = self._run()
 
@@ -598,17 +624,14 @@ class ChainStageTests(unittest.TestCase):
         self.assertIn("valid_details=0", detail)
         self.assertIn("pending_details=1", detail)
         self.assertIn("approval_pending", detail)
-        self.assertFalse(context.adapter_blockers["activatable"])
-        self.assertIn(
-            "visit_detail_concept_id:local_mapping_missing",
-            context.adapter_blockers["blockers"],
+        self.assertTrue(
+            context.adapter_blockers["activatable"],
+            "decision A was signed, so the engine can resolve the pair",
         )
-        self.assertIn(
-            "visit_detail_type_concept_id:reviewer_identity_missing",
-            context.adapter_blockers["blockers"],
-        )
-        self.assertIn("shadow_mapped=0", self._detail(outcomes, "approval_blockers"))
-        self.assertIn("catalog_field_binding_pending_review", self._detail(outcomes, "approval_blockers"))
+        self.assertEqual(context.adapter_blockers["blockers"], [])
+        approval = self._detail(outcomes, "approval_blockers")
+        self.assertIn("mapping_mode=shadow", approval)
+        self.assertIn("catalog_field_binding_pending_review", approval)
         self.assertEqual(self._count(self.detail), 0)
 
     def test_reviewer_supplied_concept_pair_makes_the_detail_load_ready_without_writing(self) -> None:
@@ -884,7 +907,23 @@ class GuardTests(unittest.TestCase):
         self.assertIn("--authorize-single-visit-detail-load", steps)
         self.assertIn("--approved-detail-concept-id", steps)
         self.assertIn("--selection-mode missing-in-omop", steps)
-        self.assertIn("nothing in this run is approved", steps)
+        self.assertIn("nothing here was loaded", steps)
+        self.assertIn("shadow mode supplied no concepts", steps)
+        self.assertIn("--mapping-mode approved", steps)
+        self.assertIn("--end-to-end-dry-run", steps)
+
+    def test_next_steps_do_not_claim_a_write_in_approved_mode_either(self) -> None:
+        outcomes = tuple(
+            orchestrator.StageOutcome(stage, "ok", "detail") for stage in orchestrator.STAGE_ORDER
+        )
+        steps = " ".join(
+            orchestrator.next_steps(outcomes, orchestrator.MAPPING_MODE_APPROVED)
+        )
+        self.assertIn("nothing here was loaded", steps)
+        self.assertIn("approved mode supplied the reviewed concept pair", steps)
+        self.assertNotIn("shadow mode supplied no concepts", steps)
+        for text in ("rows written", "loaded 1 row", "bulk"):
+            self.assertNotIn(text, steps)
 
     def test_rejected_command_lines(self) -> None:
         cases = (

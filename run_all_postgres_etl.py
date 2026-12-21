@@ -34,9 +34,17 @@ from run_visit_detail_postgres_etl import (
     build_approved_concepts,
     run_visit_detail_postgres_etl,
 )
-from run_visit_occurrence_postgres_etl import run_visit_occurrence_postgres_etl
+from run_visit_occurrence_postgres_etl import (
+    run_visit_occurrence_postgres_etl,
+    run_visit_occurrence_postgres_pipeline,
+)
 from shared.db_engine import database_engine
-from transform.visit_detail_transform import CARE_SITE_RULE_NONE, resolve_care_site_rule
+from shared.visit_occurrence_mapping import resolve_approved_visit_concept_rules
+from transform.visit_detail_transform import (
+    CARE_SITE_RULE_DEFAULT,
+    resolve_care_site_rule,
+)
+from transform.visit_occurrence_transform import ApprovedVisitConceptRules
 from validation.visit_detail_validation import ApprovedVisitDetailConcepts
 
 
@@ -60,6 +68,7 @@ class StageContext:
     row_limit: int
     care_site_rule: str
     approved_concepts: ApprovedVisitDetailConcepts | None
+    visit_rules: ApprovedVisitConceptRules | None = None
 
 
 @dataclass(frozen=True)
@@ -93,23 +102,46 @@ def _person_stage(engine: Engine, context: StageContext) -> str:
     )
 
 
+def _visit_rules(engine: Engine, context: StageContext) -> ApprovedVisitConceptRules:
+    """Approved VISIT concept rules from the mapping registry; never defaulted."""
+    if context.visit_rules is not None:
+        return context.visit_rules
+    return resolve_approved_visit_concept_rules(
+        engine, target_schema=context.target_schema
+    ).rules
+
+
 def _visit_occurrence_stage(engine: Engine, context: StageContext) -> str:
-    visits, quality_records = run_visit_occurrence_postgres_etl(
-        engine,
-        source_schema=context.source_schema,
-        batch_size=context.batch_size,
-        row_limit=context.row_limit,
-        selection_mode="completed",
+    rules = _visit_rules(engine, context)
+    _falls, visits, quality_records, care_site_resolution = (
+        run_visit_occurrence_postgres_pipeline(
+            engine,
+            source_schema=context.source_schema,
+            batch_size=context.batch_size,
+            row_limit=context.row_limit,
+            selection_mode="completed",
+            rules=rules,
+            target_schema=context.target_schema,
+        )
     )
     fall_quality = quality_records.loc[quality_records["record_type"] == "fall"]
     rejected_falls = int(fall_quality["record_status"].ne("included").sum())
+    assigned = int(
+        care_site_resolution["state_summary"].get("first_valid_station", 0)
+    )
     return (
         f"row_limit={context.row_limit} valid_visits={len(visits)} "
-        f"rejected_falls={rejected_falls}"
+        f"rejected_falls={rejected_falls} mapping_mode=approved "
+        f"concepts_from=local_mapping_registry approved_by={rules.approved_by} "
+        f"approved_at={rules.approved_at.isoformat()} "
+        f"care_site_rule={getattr(care_site_resolution['rule'], 'rule_id', None)} "
+        f"care_site_from_first_station={assigned} "
+        f"care_site_states={care_site_resolution['state_summary']}"
     )
 
 
 def _visit_detail_stage(engine: Engine, context: StageContext) -> str:
+    visit_rules = _visit_rules(engine, context)
     load_ready, pending, quality_records = run_visit_detail_postgres_etl(
         engine,
         source_schema=context.source_schema,
@@ -118,6 +150,7 @@ def _visit_detail_stage(engine: Engine, context: StageContext) -> str:
         row_limit=context.row_limit,
         approved_concepts=context.approved_concepts,
         care_site_rule=context.care_site_rule,
+        visit_rules=visit_rules,
     )
     log_visit_detail_quality_diagnostics(quality_records, LOGGER)
     approval_state = (
@@ -200,10 +233,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--care-site-rule",
-        default=CARE_SITE_RULE_NONE,
+        default=CARE_SITE_RULE_DEFAULT,
         help=(
-            "Organization level for the VISIT_DETAIL care_site_id: none (default), "
-            "station, department, or station_then_department."
+            "Organization level for the VISIT_DETAIL care_site_id: station_then_department "
+            "(default, decision CS-D2), none, station, or department."
         ),
     )
     parser.add_argument(

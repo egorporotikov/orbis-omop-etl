@@ -71,11 +71,25 @@ def load_visit_occurrence(
     if execute:
         with engine.begin() as connection:
             table, person_table = _reflect_target_tables(connection, target_schema)
-            return _process_visits(connection, table, person_table, normalized, execute=True)
+            return _process_visits(
+                connection,
+                table,
+                person_table,
+                normalized,
+                target_schema=target_schema,
+                execute=True,
+            )
 
     with read_only_connection(engine) as connection:
         table, person_table = _reflect_target_tables(connection, target_schema)
-        return _process_visits(connection, table, person_table, normalized, execute=False)
+        return _process_visits(
+            connection,
+            table,
+            person_table,
+            normalized,
+            target_schema=target_schema,
+            execute=False,
+        )
 
 
 def _normalize_visit_dataframe(visits: pd.DataFrame) -> pd.DataFrame:
@@ -255,6 +269,7 @@ def _process_visits(
     person_table: Table,
     visits: pd.DataFrame,
     *,
+    target_schema: str,
     execute: bool,
 ) -> VisitLoadResult:
     records = visits.to_dict(orient="records")
@@ -262,6 +277,31 @@ def _process_visits(
     existing_people = _find_ids(connection, person_table, "person_id", person_ids)
     if missing_people := set(person_ids) - existing_people:
         raise ValueError("VISIT_OCCURRENCE references a person_id absent from target PERSON")
+
+    # CS-D9 with CS-D4: a case unit may only reference an installed CARE_SITE row.
+    care_site_ids = sorted(
+        {
+            int(record["care_site_id"])
+            for record in records
+            if record["care_site_id"] is not None
+        }
+    )
+    if care_site_ids:
+        care_site_table = Table(
+            "care_site",
+            MetaData(),
+            schema=target_schema,
+            autoload_with=connection,
+        )
+        if "care_site_id" not in care_site_table.columns:
+            raise ValueError("Target CARE_SITE table is missing care_site_id")
+        missing_care_sites = set(care_site_ids) - _find_ids(
+            connection, care_site_table, "care_site_id", care_site_ids
+        )
+        if missing_care_sites:
+            raise ValueError(
+                "VISIT_OCCURRENCE references a care_site_id absent from target CARE_SITE"
+            )
 
     visit_ids = [int(record["visit_occurrence_id"]) for record in records]
     existing_visits = _find_ids(

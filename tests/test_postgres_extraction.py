@@ -29,6 +29,7 @@ from extract.postgres_utils import (
 from extract.visit_occurrence_postgres_extract import (
     extract_visit_occurrence_postgres,
 )
+from synthetic_visit_rules import approved_visit_rules
 from run_person_postgres_etl import (
     run_person_postgres_end_to_end_dry_run,
     run_person_postgres_etl,
@@ -76,6 +77,28 @@ class PostgresExtractionTests(unittest.TestCase):
             Column("fallid", Integer),
             Column("fallstatus", Integer),
             Column("fallstatusid", Integer),
+            schema="main",
+        )
+        # the CS-D9 case rule reads attendances and verifies units; these stay empty here so the
+        # extraction tests keep testing extraction and report no_attendance_rows for care_site_id
+        self.fall_aufenthalt = Table(
+            "fall_aufenthalt",
+            metadata,
+            Column("fallaufenthaltid", Integer, primary_key=True),
+            Column("fallid", Integer, nullable=False),
+            Column("beginn", DateTime),
+            Column("oebeneid_station", Integer),
+            schema="main",
+        )
+        self.care_site = Table(
+            "care_site",
+            metadata,
+            Column("care_site_id", Integer, primary_key=True),
+            Column("care_site_name", String),
+            Column("place_of_service_concept_id", Integer),
+            Column("location_id", Integer),
+            Column("care_site_source_value", String),
+            Column("place_of_service_source_value", String),
             schema="main",
         )
         self.concept = Table(
@@ -534,6 +557,7 @@ class PostgresExtractionTests(unittest.TestCase):
             source_schema="main",
             batch_size=1,
             row_limit=2,
+            rules=approved_visit_rules(),
         )
 
         self.assertEqual(falls["fallid"].tolist(), [101, 102])
@@ -611,6 +635,7 @@ class PostgresExtractionTests(unittest.TestCase):
             batch_size=1,
             row_limit=2,
             selection_mode="all",
+            rules=approved_visit_rules(),
         )
 
         self.assertEqual(default_falls["fallid"].tolist(), [101, 102])

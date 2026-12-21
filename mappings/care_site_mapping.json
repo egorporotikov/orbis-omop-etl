@@ -1,0 +1,695 @@
+{
+  "version": "1.4",
+  "pipeline": "CARE_SITE",
+  "pipeline_status": "identity_mapping_closed_for_verified_scope; cs_d1_to_cs_d8_recorded_with_reviewer; terminology_pending; cs_d8_prepared_not_executed",
+  "target_table": "dev_omop.care_site",
+  "approval": {
+    "decision_reference": "CS-APPR-2026-12-21",
+    "dossier": "docs/care_site_mapping_approval_record.md",
+    "status": "pending",
+    "reviewer": null,
+    "reviewed_at": null,
+    "note": "No CARE_SITE concept mapping has been approved. Nothing in this file is a clinical approval, and no reviewer identity is recorded here."
+  },
+  "identity_mapping": {
+    "mapping_kind": "identity",
+    "status": "verified_by_read_only_measurement",
+    "confirmed_by_source_owner": null,
+    "reviewed_by": null,
+    "applied_by_pipeline": false,
+    "note": "CARE_SITE content is a primary-key identity mapping from ORBIS organization units to OMOP CARE_SITE. It resolves no ORBIS catalog and produces no OMOP concept, so it is not a terminological mapping and must not be routed through LocalMappingRegistry.",
+    "source_table": "ORBIS.orgaebene",
+    "target_table": "dev_omop.care_site",
+    "key_column": {
+      "target_column": "care_site_id",
+      "source_column": "oebeneid",
+      "transformation": "signed 32-bit integer identity, no renumbering, no padding normalization",
+      "status": "verified_by_read_only_measurement"
+    },
+    "column_pairs": [
+      {
+        "target_column": "care_site_id",
+        "source_column": "oebeneid",
+        "transformation": "integer identity",
+        "status": "verified_by_read_only_measurement"
+      },
+      {
+        "target_column": "care_site_name",
+        "source_column": "oebenename",
+        "transformation": "text copy",
+        "status": "verified_by_read_only_measurement"
+      },
+      {
+        "target_column": "care_site_source_value",
+        "source_column": "oebenekurz",
+        "transformation": "text copy",
+        "status": "verified_by_read_only_measurement"
+      },
+      {
+        "target_column": "place_of_service_concept_id",
+        "source_column": null,
+        "transformation": "not populated",
+        "status": "pending_decision",
+        "blockers": [
+          "place_of_service_vocabulary_not_installed",
+          "orgatype_catalog_labels_missing_in_source",
+          "source_owner_semantics_missing"
+        ]
+      },
+      {
+        "target_column": "place_of_service_source_value",
+        "source_column": null,
+        "transformation": "not populated",
+        "status": "pending_decision",
+        "blockers": [
+          "place_of_service_mapping_undecided"
+        ]
+      },
+      {
+        "target_column": "location_id",
+        "source_column": null,
+        "transformation": "not populated",
+        "status": "blocked",
+        "blockers": [
+          "target_location_table_empty",
+          "orgaebene_has_no_address_columns"
+        ]
+      }
+    ],
+    "evidence": {
+      "measured_on": "2026-12-21",
+      "method": "run_care_site_reconciliation.py plus read-only aggregates with SET TRANSACTION READ ONLY",
+      "reconciliation": {
+        "levels": [
+          "department",
+          "station"
+        ],
+        "referenced_units": 482,
+        "units_aligned": 478,
+        "units_missing_in_target": 0,
+        "units_name_mismatch": 0,
+        "units_source_value_mismatch": 0,
+        "units_negative_id_absent": 4,
+        "target_duplicate_ids": 0,
+        "target_orphan_rows": 0,
+        "clean": true
+      },
+      "source_population": {
+        "orgaebene_rows": 9843,
+        "orgaebene_distinct_ids": 9843,
+        "orga_units_with_negative_id": 5,
+        "orga_units_with_closed_validity": 1081,
+        "orga_units_never_referenced_by_attendances": 9361,
+        "null_names": 0,
+        "null_short_names": 0,
+        "null_orgatype": 0
+      },
+      "target_population": {
+        "care_site_rows": 9838,
+        "care_site_distinct_ids": 9838,
+        "rows_with_negative_id": 0,
+        "rows_without_orgaebene_match": 0,
+        "rows_with_name": 9838,
+        "rows_with_source_value": 9838,
+        "rows_with_place_of_service_concept": 0,
+        "rows_with_place_of_service_source_value": 0,
+        "rows_with_location": 0
+      }
+    }
+  },
+  "care_site_level_rules": {
+    "default_rule": "station_then_department",
+    "candidate_unit_levels": [
+      "station",
+      "department"
+    ],
+    "candidate_unit_levels_basis": "Read-only candidate selection only: a chain candidate is picked when one of the in-scope levels resolves in target CARE_SITE. The order is the existing coalesce order and decides nothing clinical.",
+    "source_table": "ORBIS.fall_aufenthalt",
+    "usability": {
+      "require_signed_32_bit_integer": true,
+      "reject_negative_ids": true,
+      "negative_id_reason": "negative orga ids are placeholders in the source, never real units",
+      "unresolvable_behaviour": "stay null, never invent a reference"
+    },
+    "levels": {
+      "department": {
+        "source_column": "oebeneid_department",
+        "in_care_site_scope": true,
+        "measured_filled_attendance_rows": 14499310,
+        "measured_negative_filled_attendance_rows": 7388819,
+        "measured_distinct_negative_ids": 3
+      },
+      "station": {
+        "source_column": "oebeneid_station",
+        "in_care_site_scope": true,
+        "measured_filled_attendance_rows": 7969436,
+        "measured_negative_filled_attendance_rows": 42251,
+        "measured_distinct_negative_ids": 1
+      },
+      "bed": {
+        "source_column": "oebeneid_bed",
+        "in_care_site_scope": false,
+        "out_of_scope_reason": "not reconciled against CARE_SITE and not part of the department/station scope",
+        "measured_filled_attendance_rows": 4387010
+      },
+      "room": {
+        "source_column": "oebeneid_room",
+        "in_care_site_scope": false,
+        "out_of_scope_reason": "not reconciled against CARE_SITE and not part of the department/station scope",
+        "measured_filled_attendance_rows": 4474637
+      }
+    },
+    "rules": {
+      "none": [],
+      "station": [
+        "station"
+      ],
+      "department": [
+        "department"
+      ],
+      "station_then_department": [
+        "station",
+        "department"
+      ]
+    },
+    "decision": {
+      "id": "CS-D2",
+      "decision": "station_then_department",
+      "decided_on": "2026-12-21",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 6a",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "basis": "station is filled on 7969436 attendance rows and department on 14499310; the 7388819 department references that carry a negative placeholder id stay null, as do rows without either level",
+      "previous_default": "none",
+      "decision_scope": "which organization level fills dev_omop.visit_detail.care_site_id, and the default of --care-site-rule in the three runners",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "record_kind": "electronic_record_of_reviewer_decision",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "technical_validation": "verified read-only on 2026-12-21: 6402496 of 6402841 attendance rows in the pipeline scope receive a care_site_id (99.9946%), 345 stay null, none carries a negative unit, and all 157 distinct units used exist in dev_omop.care_site",
+      "still_open": [
+        "CS-D3 (negative placeholder units)",
+        "CS-D4 (expired or INAKTIV units)"
+      ]
+    },
+    "note": "Level rule decided under CS-D2 on 2026-12-21 (reviewer Egor Porotikov): an attendance references its station first and the department otherwise. The usability guards below are code-enforced and cannot be loosened from configuration. The decision is not a clinical approval."
+  },
+  "visit_occurrence_unit_rule": {
+    "id": "CS-D9",
+    "target_table": "dev_omop.visit_occurrence",
+    "target_column": "care_site_id",
+    "case_table": "ORBIS.fall",
+    "attendance_table": "ORBIS.fall_aufenthalt",
+    "case_key": "fallid",
+    "attendance_case_key": "fallid",
+    "attendance_unique_key": "fallaufenthaltid",
+    "unit_column": "oebeneid_station",
+    "ordering": [
+      {
+        "column": "beginn",
+        "direction": "asc",
+        "nulls": "last",
+        "role": "primary"
+      },
+      {
+        "column": "fallaufenthaltid",
+        "direction": "asc",
+        "role": "stable_tie_break"
+      }
+    ],
+    "ordering_basis": "beginn is the attendance start and fallaufenthaltid is the primary key of ORBIS.fall_aufenthalt, so the order is total and reproducible; no text column takes part in it",
+    "require_signed_32_bit_integer": true,
+    "require_positive_unit_id": true,
+    "require_target_reference": {
+      "table": "dev_omop.care_site",
+      "column": "care_site_id",
+      "basis": "CS-D4 identity verification is mandatory: a station that is not installed in target CARE_SITE is not a valid reference and the next attendance is examined"
+    },
+    "no_valid_unit_action": "null",
+    "no_valid_unit_behaviour": "stay null, never invent a reference and never fall back to the department level",
+    "candidate_attendances": "every ORBIS.fall_aufenthalt row of the case, unfiltered by movementtype, staytypeid or orga level, because the case-level unit is the first valid station of the whole case",
+    "decision": "dev_omop.visit_occurrence.care_site_id takes the first valid station of the hospital case",
+    "decided_on": "2026-12-21",
+    "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 6c",
+    "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+    "record_kind": "electronic_record_of_reviewer_decision",
+    "reviewed_by": "Egor Porotikov",
+    "reviewed_at": "2026-12-21",
+    "decision_scope": "which organization unit fills dev_omop.visit_occurrence.care_site_id, and the read-only selection of that unit from the attendances of the case",
+    "scope_limitation": "Valid for this decision only. It changes no VISIT concept mapping (visit_concept_id and visit_type_concept_id stay exactly as approved), it does not change dev_omop.visit_detail.care_site_id, which keeps the CS-D2 station_then_department rule, and it does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+    "changes_approval_status": false,
+    "clinical_meaning": false,
+    "note": "A CARE_SITE reference is an identity reference, not a clinical statement; the ward is represented through CARE_SITE, so the case-level unit carries no classification."
+  },
+  "source_fields": [
+    {
+      "field": "ORBIS.orgaebene.orgatype",
+      "role": "place_of_service_concept_id_candidate",
+      "source_catalog_id": 44133,
+      "language": "de",
+      "catalog_binding": {
+        "status": "pending",
+        "input_code_field": "dbuid",
+        "mapping_code_field": null,
+        "provenance": "Measured read-only on 2026-12-21: catalog 44133 holds exactly 20 entries and covers 20 of the 20 distinct ORBIS.orgaebene.orgatype values, matching them as dbuid and as lid, language de only. No source-owner confirmation exists, and technical key coverage is never treated as confirmation.",
+        "blocking_findings": [
+          "shorttext_is_null_for_all_20_entries",
+          "lid_values_are_synthetic_ORGATYPE_placeholders",
+          "source_owner_semantics_missing"
+        ]
+      }
+    }
+  ],
+  "pending_target_candidates": [
+    {
+      "target_column": "place_of_service_source_value",
+      "source_field": "ORBIS.orgaebene.orgatype",
+      "source_catalog_id": 44133,
+      "target_concept_id": null,
+      "approval_status": "pending",
+      "vocabulary_version": "UNVERIFIED",
+      "reason": "CS-D1 decided the concept column to 0 (not mapped). Whether the raw orgatype code should be copied into the descriptive source-value column is a separate, still undecided question.",
+      "blockers": [
+        "place_of_service_source_value_undecided"
+      ]
+    },
+    {
+      "target_column": "place_of_service_concept_id",
+      "source_field": "ORBIS.orgaebene.orgatype",
+      "source_catalog_id": 44133,
+      "target_concept_id": null,
+      "approval_status": "pending",
+      "vocabulary_version": "UNVERIFIED",
+      "reason": "Keeping CS-D1 as a future clinical mapping: catalog 44133 covers all 20 orgatype codes but has no labels in the source, and the Place of Service vocabulary is not installed. Until both are solved no orgatype code may map to a concept.",
+      "blockers": [
+        "place_of_service_vocabulary_not_installed",
+        "orgatype_catalog_labels_missing_in_source",
+        "source_owner_semantics_missing"
+      ]
+    }
+  ],
+  "mappings": [],
+  "concept_roles": {},
+  "target_concepts": [
+    {
+      "concept_id": 0,
+      "concept_name": "No matching concept",
+      "vocabulary_id": "None",
+      "domain_id": "Metadata",
+      "standard_concept": null,
+      "requires_standard": false,
+      "vocabulary_version": "v5.0 29-AUG-26",
+      "installed_vocabulary_version_measured": "v5.0 29-AUG-26",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "measured read-only through VocabularyRepository on 2026-12-21; a version pin is a technical guard, never a clinical approval",
+      "role": "place_of_service_column_default",
+      "note": "CDM sentinel for 'not mapped'. Not a place-of-service concept."
+    }
+  ],
+  "installed_vocabulary_measured": {
+    "measured_on": "2026-12-21",
+    "Place of Service": "not installed (no row in dev_omop.vocabulary, 0 concepts in dev_omop.concept)",
+    "Visit": "Visit 20211216",
+    "Type Concept": "Type Concept 20260202"
+  },
+  "cdm_deviations": [
+    {
+      "column": "organization_id",
+      "deviation": "absent from the installed dev_omop.care_site",
+      "measured_on": "2026-12-18",
+      "decision_reference": "CS-D6 (F4b)",
+      "status": "accepted_known_deviation",
+      "decided_by": "Egor Porotikov",
+      "decided_on": "2026-12-21",
+      "action": "documented only; no DDL change and no repopulation"
+    },
+    {
+      "column": "place_of_service_concept_id",
+      "deviation": "NULL in all 9838 installed rows while CDM v5.4 expects NOT NULL; CS-D1 decided 0 for future loads",
+      "measured_on": "2026-12-21",
+      "decision_reference": "CS-D1 decided, CS-D8 prepared and not executed",
+      "status": "open_pending_authorized_write"
+    },
+    {
+      "column": "location_id",
+      "deviation": "NULL in all rows and dev_omop.location holds 0 rows; CS-D5 keeps it NULL and moves LOCATION into a separate project",
+      "measured_on": "2026-12-21",
+      "decision_reference": "CS-D5",
+      "status": "deferred_separate_project"
+    }
+  ],
+  "open_decisions": [
+    {
+      "id": "CS-D1",
+      "topic": "place_of_service_concept_id",
+      "question": "Which OMOP concept should populate place_of_service_concept_id, given that the Place of Service vocabulary is not installed and ORBIS catalog 44133 has no labels?",
+      "blocking_facts": [
+        "dev_omop.vocabulary has no Place of Service row and dev_omop.concept has 0 such concepts",
+        "catalog 44133 covers 20 of 20 orgatype codes but shorttext is NULL for all 20 and lid is a synthetic ORGATYPE_<n> placeholder"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "place_of_service_concept_id takes the CDM sentinel 0 (not mapped); no place-of-service concept is assigned and none of the 20 orgatype codes is mapped",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 6a",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "still_open": [
+        "copying the orgatype code into place_of_service_source_value",
+        "any real place-of-service concept, which needs catalog labels plus a vocabulary installation",
+        "CS-D8: the installed rows keep NULL until the target is changed"
+      ],
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere."
+    },
+    {
+      "id": "CS-D2",
+      "topic": "organization level for visits (F4a)",
+      "question": "Which organization level fills care_site_id on VISIT_OCCURRENCE and VISIT_DETAIL: station, department, or station then department?",
+      "blocking_facts": [
+        "station is filled on 7969436 attendance rows, department on 14499310 rows",
+        "7388819 department references are negative placeholder ids and would stay null"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "care_site_id is filled from the station first and the department otherwise; rows without a usable positive unit stay null",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 6a",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "still_open": [],
+      "amended_2026-12-21": "Recorded by the ETL implementation, not by the reviewer. CS-D2 as implemented fills dev_omop.visit_detail.care_site_id only. The VISIT_OCCURRENCE half of this question was answered later on 2026-12-21 by CS-D9 (first valid station of the case), and CS-D3 and CS-D4 were decided on the same day. CS-D2 itself is unchanged for VISIT_DETAIL.",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere."
+    },
+    {
+      "id": "CS-D3",
+      "topic": "negative placeholder orga ids",
+      "question": "Should the 4 negative units referenced by attendances (7388819 department rows, 42251 station rows) be mapped to a real CARE_SITE row, or stay null forever?",
+      "blocking_facts": [
+        "5 negative units exist in ORBIS.orgaebene and none is in target CARE_SITE",
+        "the current pipeline treats a negative id as unusable and keeps care_site_id null"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "stay NULL; documented as its own data-quality cause",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 8",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "still_open": []
+    },
+    {
+      "id": "CS-D4",
+      "topic": "inactive and time-expired units",
+      "question": "May care_site_id reference a unit whose validity is closed or whose name is marked (INAKTIV)?",
+      "blocking_facts": [
+        "196 of the 482 referenced units have a closed validity period",
+        "232 of those 482 names contain (INAKTIV), 805 in the whole target table"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "historical and currently inactive units may be referenced as long as their identity is verified",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 8",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "still_open": []
+    },
+    {
+      "id": "CS-D5",
+      "topic": "LOCATION strategy",
+      "question": "Should CARE_SITE rows reference LOCATION at all, given that ORBIS.orgaebene carries no address columns and dev_omop.location is empty?",
+      "blocking_facts": [
+        "orgaebene columns contain no street, city or zip field",
+        "dev_omop.location has 0 rows"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "location_id stays NULL for now; LOCATION is handled separately",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 8",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "still_open": []
+    },
+    {
+      "id": "CS-D6",
+      "topic": "organization_id deviation (F4b)",
+      "question": "Accept the installed 6-column CARE_SITE shape without organization_id, or change the target and repopulate?",
+      "blocking_facts": [
+        "the installed table has no organization_id and therefore deviates from CDM v5.4"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "documented as a known schema deviation of the installed target; no DDL change and no repopulation",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 8",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "still_open": []
+    },
+    {
+      "id": "CS-D7",
+      "topic": "CARE_SITE loader",
+      "question": "Is a CARE_SITE insert path needed at all, given that the reconciled scope is complete and no unit referenced by attendances is missing in the target?",
+      "blocking_facts": [
+        "reconciliation is clean: 478 of 478 positive referenced units aligned, 0 missing, 0 orphan rows"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "no CARE_SITE loader is implemented; run_care_site_reconciliation.py stays the mandatory check",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 8",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "still_open": []
+    },
+    {
+      "id": "CS-D8",
+      "topic": "applying CS-D1 to the installed rows",
+      "question": "CS-D1 decided 0 for place_of_service_concept_id, but all 9838 installed rows hold NULL. Updating them is a write to dev_omop.care_site and needs an authorised change, not a silent update.",
+      "blocking_facts": [
+        "the repository has no CARE_SITE update or insert path by design",
+        "the 2026-12-21 instruction forbade any change to the existing CARE_SITE rows"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "prepare a controlled UPDATE from NULL to concept 0 only; do not execute it without a separate authorisation",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 8",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "still_open": []
+    },
+    {
+      "id": "CS-D9",
+      "topic": "organization unit for VISIT_OCCURRENCE (case level)",
+      "question": "A hospital case spans several attendances, so no single orga column of one attendance row can fill dev_omop.visit_occurrence.care_site_id. Which unit represents the case: the first station of the case, the last station, or none?",
+      "blocking_facts": [
+        "ORBIS.fall has no orga column; the orga units live on ORBIS.fall_aufenthalt",
+        "a completed case has several attendances, each with its own oebeneid_station",
+        "oebeneid_station is filled on 7969436 attendance rows and 42251 of those fillings are negative placeholder ids"
+      ],
+      "status": "decided_2026-12-21",
+      "decision": "the first valid station of the hospital case: the earliest attendance of the case, ordered by beginn and the primary key fallaufenthaltid, whose oebeneid_station is a positive 32-bit integer installed in dev_omop.care_site; a case without such a station stays null",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 6c",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "scope_limitation": "Valid for this decision only. It changes no VISIT concept mapping (visit_concept_id and visit_type_concept_id stay exactly as approved), it does not change dev_omop.visit_detail.care_site_id, which keeps the CS-D2 station_then_department rule, and it does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "still_open": []
+    }
+  ],
+  "column_defaults": [
+    {
+      "target_column": "place_of_service_concept_id",
+      "default_concept_id": 0,
+      "decision_reference": "CS-D1",
+      "decided_on": "2026-12-21",
+      "decision_channel": "reviewer decision of 2026-12-21, communicated to the ETL implementation on 2026-12-21 and recorded in docs/care_site_mapping_approval_record.md section 6a",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "clinical_meaning": false,
+      "note": "Decision CS-D1 on 2026-12-21 (reviewer Egor Porotikov): no place-of-service terminology is assigned. 0 is the installed CDM sentinel 'No matching concept' (vocabulary None, domain Metadata, not a standard concept) and carries no clinical meaning. It is a formal column decision, and the contract refuses any other value while approval.status is pending, so a real concept cannot be introduced through a default.",
+      "decision_scope": "the value of dev_omop.care_site.place_of_service_concept_id only: the CDM not-mapped sentinel 0 instead of NULL for future loads",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "record_kind": "electronic_record_of_reviewer_decision",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21"
+    }
+  ],
+  "decision_register": [
+    {
+      "id": "CS-D1",
+      "subject": "place_of_service_concept_id",
+      "decision": "0 (CDM not-mapped sentinel, non-clinical placeholder)",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "the value of dev_omop.care_site.place_of_service_concept_id only: the CDM not-mapped sentinel 0 instead of NULL for future loads",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "concept 0 measured in the installed vocabulary (No matching concept, vocabulary None, domain Metadata, not a standard concept, version v5.0 29-AUG-26) and confirmed by validate_care_site_target_concepts on 2026-12-21",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D2",
+      "subject": "care_site_id organization level",
+      "decision": "station_then_department",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "which organization level fills dev_omop.visit_detail.care_site_id, and the default of --care-site-rule in the three runners",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "verified read-only on 2026-12-21: 6402496 of 6402841 attendance rows in the pipeline scope receive a care_site_id (99.9946%), 345 stay null, none carries a negative unit, and all 157 distinct units used exist in dev_omop.care_site",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D3",
+      "subject": "negative placeholder organization ids",
+      "decision": "stay NULL; documented as its own data-quality cause",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "how an attendance whose orga unit id is negative is written: care_site_id stays null and the DQ report labels it negative_unit_placeholder",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "measured read-only 2026-12-21: four negative ids (department -400 7346568 rows / 5275928 falls, station -101 42251 / 41105, department -300 37854, department -100 4397), all with 0 rows inside the pipeline scope; reject_negative_ids is code-enforced",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D4",
+      "subject": "expired and (INAKTIV) organization units",
+      "decision": "historical and currently inactive units may be referenced as long as their identity is verified",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "whether a care_site_id may point at a unit with a closed validity period or an (INAKTIV) name; identity verification means the id exists in dev_omop.care_site, which the loader enforces and the reconciliation measures",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "measured read-only 2026-12-21: of the 157 units used in the pipeline scope, 1 has a closed validity period (11599 rows) and 60 carry an (INAKTIV) name (1041508 rows, 16.27%); all 157 exist in dev_omop.care_site, 0 absent",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D5",
+      "subject": "location_id / LOCATION",
+      "decision": "location_id stays NULL for now; LOCATION is handled separately",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "dev_omop.care_site.location_id only; no LOCATION extraction or loader is added to these pipelines",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "measured read-only 2026-12-21: dev_omop.location has 0 rows and location_id is null in all 9838 care_site rows; ORBIS.adresse holds 3023891 rows and 151 of the 157 in-scope units have a current address, but 112 of them have several current rows and the address types (1 and 99) are unlabelled",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D6",
+      "subject": "missing organization_id column (F4b)",
+      "decision": "documented as a known schema deviation of the installed target; no DDL change and no repopulation",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "the absent dev_omop.care_site.organization_id column; the 6-column installed contract in validation/care_site_validation.py stays authoritative",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "measured 2026-12-21 through the SQLAlchemy inspector: the installed table has 6 columns and no organization_id; the source could supply it (orgaebene.organameid filled in 9843 of 9843 rows, 20 distinct values, 2 within the pipeline scope) but adding it is a DDL and repopulation action",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D7",
+      "subject": "CARE_SITE loader",
+      "decision": "no CARE_SITE loader is implemented; run_care_site_reconciliation.py stays the mandatory check",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "the repository layout: load/ must not grow a CARE_SITE insert path, and closure is guarded by the read-only reconciliation",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "measured read-only 2026-12-21: 9838 target rows with 9838 distinct ids, 0 duplicates, 0 negative, 0 rows without an orgaebene match; all 157 units used in the pipeline scope exist in the target, so a loader would be a verified no-op",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D8",
+      "subject": "applying the decided 0 to the installed rows",
+      "decision": "prepare a controlled UPDATE from NULL to concept 0 only; do not execute it without a separate authorisation",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "the prepared change described in prepared_changes.CS-D8: statement text, preconditions and verification steps are recorded; execution authority is explicitly withheld",
+      "scope_limitation": "Valid for this decision only. It does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "measured read-only 2026-12-21: place_of_service_concept_id is NULL in all 9838 rows, 0 rows already hold 0, and concept 0 exists in the installed vocabulary (vocabulary None, domain Metadata, version v5.0 29-AUG-26), so the planned statement is referentially safe",
+      "changes_approval_status": false
+    },
+    {
+      "id": "CS-D9",
+      "subject": "which organization unit fills dev_omop.visit_occurrence.care_site_id",
+      "decision": "the first valid station of the hospital case: the earliest attendance of the case, ordered by beginn and the primary key fallaufenthaltid, whose oebeneid_station is a positive 32-bit integer installed in dev_omop.care_site; otherwise null",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "signature": "electronic record of the decision the reviewer issued on 2026-12-21; no handwritten signature is simulated",
+      "decision_scope": "which organization unit fills dev_omop.visit_occurrence.care_site_id, and the read-only selection of that unit from the attendances of the case",
+      "scope_limitation": "Valid for this decision only. It changes no VISIT concept mapping (visit_concept_id and visit_type_concept_id stay exactly as approved), it does not change dev_omop.visit_detail.care_site_id, which keeps the CS-D2 station_then_department rule, and it does not approve any orgatype-to-concept mapping: all 20 codes of catalog 44133 stay unapproved, the catalog binding stays pending, mappings stays empty and approval.status stays pending. It changes no other approval status anywhere.",
+      "technical_validation": "ORBIS.fall_aufenthalt.fallaufenthaltid is the table primary key, so the configured ordering is total; fallid links the attendance to the case. Measured read-only 2026-12-21 over all 1675821 completed cases and their 10040317 attendances: 1675683 cases (99.9918%) receive the first valid station, 138 cases have no station on any attendance and stay null, no completed case has only negative placeholder stations, no positive station id of any attendance is absent from dev_omop.care_site (0 cases and 0 units), so the target check moved no case to a later station, 126 distinct stations are used, and 36974 cases carry at least one attendance without beginn, which the configured nulls-last order sorts after every dated attendance",
+      "changes_approval_status": false
+    }
+  ],
+  "decision_register_note": "CS-D1 to CS-D9 are recorded decisions of 2026-12-21. The register records what the reviewer decided, is read by no transformation, and grants nothing beyond the decision_scope of each entry; the terminological approval stays pending and no entry approves a concept mapping.",
+  "unit_reference_policy": {
+    "id": "CS-D4",
+    "decided_on": "2026-12-21",
+    "reviewed_by": "Egor Porotikov",
+    "reviewed_at": "2026-12-21",
+    "allows_expired_units": true,
+    "allows_inactive_named_units": true,
+    "requires_identity_verification": true,
+    "identity_verification_means": "the care_site_id exists in dev_omop.care_site; the loader rejects an id that is absent and run_care_site_reconciliation.py measures id, name and source-value alignment",
+    "note": "Historical attendances keep the unit they happened on. Validity periods and (INAKTIV) names are reported by the reconciliation but never remove an identity-verified reference."
+  },
+  "prepared_changes": [
+    {
+      "id": "CS-D8",
+      "target": "dev_omop.care_site.place_of_service_concept_id",
+      "prepared_on": "2026-12-21",
+      "prepared_by": "ETL implementation",
+      "decided_by": "Egor Porotikov",
+      "decided_on": "2026-12-21",
+      "decision": "prepare only; do not execute",
+      "statement": "UPDATE dev_omop.care_site SET place_of_service_concept_id = 0 WHERE place_of_service_concept_id IS NULL",
+      "execution_authorised": false,
+      "execution_authority": "a separate, explicit write authorisation is required; nothing in this repository may run this statement and no runner has a CARE_SITE write path",
+      "preconditions": [
+        "decision CS-D1 (concept 0) stays in force and concept 0 is present in the installed vocabulary",
+        "a backup or a recoverable snapshot of dev_omop.care_site exists",
+        "the planned row count was re-measured immediately before the change",
+        "no CARE_SITE id, name or source value is touched"
+      ],
+      "verification": [
+        "affected row count equals the previously measured NULL row count",
+        "after the change: rows with 0 plus rows with a non-zero value equals all rows, distinct care_site_id count unchanged (9838)",
+        "run_care_site_reconciliation.py still exits 0 with clean=true afterwards"
+      ],
+      "measured_state_2026_12_21": {
+        "care_site_rows": 9838,
+        "place_of_service_null": 9838,
+        "place_of_service_zero": 0,
+        "planned_rows_to_change": 9838
+      },
+      "approved_scope": "the place_of_service_concept_id column only",
+      "approved_limitation": "no place-of-service concept other than the 0 sentinel, no change to care_site_id, care_site_name, care_site_source_value or location_id"
+    }
+  ],
+  "closure": {
+    "scope": "the measured identity mapping only: care_site_id <- orgaebene.oebeneid, care_site_name <- oebenename, care_site_source_value <- oebenekurz, plus the CS-D2 level rule that fills visit_detail.care_site_id and the CS-D9 case rule that fills visit_occurrence.care_site_id",
+    "status": "technically_closed_for_identity_mapping",
+    "closed_on": "2026-12-21",
+    "decided_by": "Egor Porotikov",
+    "required_checks": [
+      "python -m pytest tests",
+      "python run_care_site_reconciliation.py --mapping-report",
+      "python run_single_patient_end_to_end.py --candidate-scan-limit 5 --mapping-mode approved"
+    ],
+    "no_loader_by_decision": "CS-D7",
+    "explicitly_still_open": [
+      "terminological classification of orgatype (all 20 codes of catalog 44133 pending)",
+      "place_of_service_source_value",
+      "CS-D5 LOCATION (separate project)",
+      "CS-D8 execution (separate write authorisation)",
+      "CS-D6 schema deviation remains accepted, not fixed"
+    ],
+  "not_in_scope": [
+    "any clinical or terminological concept assignment",
+    "any change to the installed dev_omop.care_site rows",
+    "any database write"
+  ]
+  }
+}

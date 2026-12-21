@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "source_field": "ORBIS.fall_status.fallstatus",
   "source_catalog_id": 85656,
   "language": "de",
@@ -7,7 +7,7 @@
     "status": "verified",
     "input_code_field": "lid",
     "mapping_code_field": "lid",
-    "provenance": "Confirmed by the project user on 2026-12-18: ORBIS.fall_status.fallstatus is bound to catalog 85656 and stores catalog lid codes, with lid as both the input key and the local-mapping key. Supported by read-only PostgreSQL aggregate analysis on 2026-12-18 (5,510,370 non-null source rows, 6 distinct codes, 100% lid coverage, 0% dbuid coverage, no ambiguous or unmatched codes), recorded in docs/README_technical.md under 'Focused VISIT status binding probe, 2026-12-18'. Binding confirmation is separate from clinical approval of the source mappings below, which remain pending."
+    "provenance": "Confirmed by the project user on 2026-12-18: ORBIS.fall_status.fallstatus is bound to catalog 85656 and stores catalog lid codes, with lid as both the input key and the local-mapping key. Supported by read-only PostgreSQL aggregate analysis on 2026-12-18 (5,510,370 non-null source rows, 6 distinct codes, 100% lid coverage, 0% dbuid coverage, no ambiguous or unmatched codes), recorded in docs/README_technical.md under 'Focused VISIT status binding probe, 2026-12-18'. Binding confirmation is separate from clinical approval of the source mappings below. Catalog labels were re-read read-only on 2026-12-21 from ORBIS.v_catalog_lang: catalog 85656 holds 9 entries in language de (lid 0 neut, 1 amb, 9 not, 10 vor, 11 stat, 12 nach, 13 teil, 20 verl, 25 bgl), all leaf entries valid 0001-01-03..4000-12-31; the 6 distinct values measured in the source column on 2026-12-18 are a subset of those 9 entries."
   },
   "target_concepts": [
     {
@@ -16,7 +16,7 @@
       "vocabulary_id": "Visit",
       "domain_id": "Visit",
       "standard_concept": "S",
-      "vocabulary_version": "UNVERIFIED"
+      "vocabulary_version": "Visit 20211216"
     },
     {
       "concept_id": 9202,
@@ -24,7 +24,7 @@
       "vocabulary_id": "Visit",
       "domain_id": "Visit",
       "standard_concept": "S",
-      "vocabulary_version": "UNVERIFIED"
+      "vocabulary_version": "Visit 20211216"
     },
     {
       "concept_id": 32817,
@@ -32,27 +32,83 @@
       "vocabulary_id": "Type Concept",
       "domain_id": "Type Concept",
       "standard_concept": "S",
-      "vocabulary_version": "UNVERIFIED"
+      "vocabulary_version": "Type Concept 20260202"
     }
   ],
-  "mappings": [
-    {
+  "concept_roles": {
+    "visit_concept_id": {
+      "match": "approved_status_codes",
       "source_system": "ORBIS.fall_status.fallstatus",
-      "source_code": "1",
-      "source_catalog_id": 85656,
-      "target_concept_id": 9202,
-      "approval_status": "pending",
-      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog lid binding confirmed by the project user on 2026-12-18 (see catalog_binding.provenance); clinical approval still pending and no clinical reviewer is recorded",
-      "vocabulary_version": "UNVERIFIED"
+      "required_domain": "Visit",
+      "requires_standard": true,
+      "required_source_field": "ORBIS.fall_status.fallstatus",
+      "required_catalog_id": 85656,
+      "precedence": ["11", "1"],
+      "precedence_basis": "Reviewed rule, not an implementation choice: a case carrying both lid 11 and lid 1 is reported as an inpatient visit. Recorded here so the precedence is auditable and cannot drift inside the transformer."
     },
+    "visit_type_concept_id": {
+      "match": "single_code",
+      "source_system": "ORBIS.visit_occurrence.visit_type_concept",
+      "source_code": "fall_status",
+      "required_domain": "Type Concept",
+      "requires_standard": true,
+      "required_source_field": null,
+      "required_catalog_id": null
+    }
+  },
+  "mappings": [
     {
       "source_system": "ORBIS.fall_status.fallstatus",
       "source_code": "11",
       "source_catalog_id": 85656,
       "target_concept_id": 9201,
-      "approval_status": "pending",
-      "provenance": "Existing VISIT_OCCURRENCE transformer behavior; catalog lid binding confirmed by the project user on 2026-12-18 (see catalog_binding.provenance); clinical approval still pending and no clinical reviewer is recorded",
-      "vocabulary_version": "UNVERIFIED"
+      "approval_status": "approved",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "reviewed_as": "project user, states they hold authority to approve these mappings",
+      "decision_reference": "reviewer instruction of 2026-12-21, recorded in docs/visit_occurrence_concept_approval_record.md",
+      "approved_scope": "visit_concept_id for completed ORBIS cases only (ORBIS.fall.falltyp = 2, the pipeline's existing filter) whose ORBIS.fall_status.fallstatus contains catalog 85656 lid 11",
+      "approved_limitation": "9201 is a general inpatient Visit concept and carries no ward, unit or care-setting detail; only lid 11 (catalog label 'stat', stationaer) is approved. The remaining catalog 85656 entries (0 neut, 9 not, 10 vor, 12 nach, 13 teil, 20 verl, 25 bgl) stay unclassified and their cases are never loaded until a new reviewer decision covers them.",
+      "provenance": "Clinical classification approved by the reviewer on 2026-12-21 (reviewer: Egor Porotikov): ORBIS.fall_status.fallstatus catalog 85656 lid 11 maps to 9201 Inpatient Visit. The catalog label for lid 11 was read read-only from ORBIS.v_catalog_lang on 2026-12-21 as 'stat' (de); the label reading and the approved_scope and approved_limitation wording were recorded by the ETL implementation from that evidence, not dictated by the reviewer. Catalog lid binding verified by the project user on 2026-12-18 (see catalog_binding.provenance).",
+      "vocabulary_version": "Visit 20211216",
+      "installed_vocabulary_version_measured": "Visit 20211216",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "Pinned on 2026-12-21 to the installed version reported read-only by shared/vocabulary/vocabulary_repository.VocabularyRepository for the vocabulary of concept 9201 (dev_omop.concept: 9201 Inpatient Visit, vocabulary Visit, domain Visit, standard_concept S, no invalid_reason, valid 1970-01-01..2099-12-31). A vocabulary-version pin is not a clinical approval; the reviewer signature of 2026-12-21 recorded on this record is the approval."
+    },
+    {
+      "source_system": "ORBIS.fall_status.fallstatus",
+      "source_code": "1",
+      "source_catalog_id": 85656,
+      "target_concept_id": 9202,
+      "approval_status": "approved",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "reviewed_as": "project user, states they hold authority to approve these mappings",
+      "decision_reference": "reviewer instruction of 2026-12-21, recorded in docs/visit_occurrence_concept_approval_record.md",
+      "approved_scope": "visit_concept_id for completed ORBIS cases only (ORBIS.fall.falltyp = 2, the pipeline's existing filter) whose ORBIS.fall_status.fallstatus contains catalog 85656 lid 1 and no lid 11",
+      "approved_limitation": "9202 is a general outpatient Visit concept; only lid 1 (catalog label 'amb', ambulant) is approved. lid 13 ('teil', teilstaetig) must not be read as outpatient or as inpatient without a new reviewer decision, and a case carrying both lid 11 and lid 1 is inpatient under concept_roles.visit_concept_id.precedence.",
+      "provenance": "Clinical classification approved by the reviewer on 2026-12-21 (reviewer: Egor Porotikov): ORBIS.fall_status.fallstatus catalog 85656 lid 1 maps to 9202 Outpatient Visit. The catalog label for lid 1 was read read-only from ORBIS.v_catalog_lang on 2026-12-21 as 'amb' (de); the label reading and the approved_scope and approved_limitation wording were recorded by the ETL implementation from that evidence, not dictated by the reviewer. Catalog lid binding verified by the project user on 2026-12-18 (see catalog_binding.provenance).",
+      "vocabulary_version": "Visit 20211216",
+      "installed_vocabulary_version_measured": "Visit 20211216",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "Pinned on 2026-12-21 to the installed version reported read-only by shared/vocabulary/vocabulary_repository.VocabularyRepository for the vocabulary of concept 9202 (dev_omop.concept: 9202 Outpatient Visit, vocabulary Visit, domain Visit, standard_concept S, no invalid_reason, valid 1970-01-01..2099-12-31). A vocabulary-version pin is not a clinical approval; the reviewer signature of 2026-12-21 recorded on this record is the approval."
+    },
+    {
+      "source_system": "ORBIS.visit_occurrence.visit_type_concept",
+      "source_code": "fall_status",
+      "target_concept_id": 32817,
+      "approval_status": "approved",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "reviewed_as": "project user, states they hold authority to approve these mappings",
+      "decision_reference": "reviewer instruction of 2026-12-21, recorded in docs/visit_occurrence_concept_approval_record.md",
+      "approved_scope": "visit_type_concept_id for every VISIT_OCCURRENCE row this pipeline produces, i.e. the provenance of a case classified through ORBIS.fall_status.fallstatus",
+      "approved_limitation": "32817 (EHR) is a generic provenance type concept and carries no clinical information; it does not identify the source system and says nothing about the classification of the visit. It is not the same decision as the 32817 approval for VISIT_DETAIL, which stays separately recorded in mappings/visit_detail_mapping.json.",
+      "provenance": "Approved by the reviewer on 2026-12-21 (reviewer: Egor Porotikov) as visit_type_concept_id of VISIT_OCCURRENCE. Before this record the value lived only as a constant in transform/visit_occurrence_transform.py, which is the behaviour this registry record now carries; it was verified read-only on 2026-12-18 as installed, standard, in the Type Concept domain, valid 2020-08-20..2099-12-31.",
+      "vocabulary_version": "Type Concept 20260202",
+      "installed_vocabulary_version_measured": "Type Concept 20260202",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "Pinned on 2026-12-21 to the installed version reported read-only by shared/vocabulary/vocabulary_repository.VocabularyRepository for the vocabulary of concept 32817. A vocabulary-version pin is not a clinical approval; the reviewer signature of 2026-12-21 recorded on this record is the approval."
     }
   ]
 }

@@ -162,15 +162,66 @@ statt eine Zuordnung zu erfinden. Die technische Statusklassifikation ist
 implementiert; ihre fachliche Freigabe und Quellenbindung sind davon getrennt
 zu beurteilen.
 
+Die Concept-Zuordnung ist freigegeben: `docs/visit_occurrence_concept_approval_record.md`
+(`VO-APPR-2026-12-21`, `Egor Porotikov`, 21.12.2026) genehmigt Katalog 85656
+lid 11 -> 9201 Inpatient Visit, lid 1 -> 9202 Outpatient Visit und das
+Provenance-Konzept 32817. Die Concepts kommen ausschließlich aus der Mapping
+Registry (`--mapping-mode approved`, Standard), nicht mehr aus dem Transform;
+ohne aufgelöste Freigabe wird kein Concept gesetzt und der Pfad verweigert.
+Nicht freigegebene Statuscodes (0, 9, 10, 12, 13, 20, 25) bleiben
+`pending_classification` und werden nie geladen; gemessen betrifft das 62.538 von 1.675.821
+abgeschlossenen Fällen (3,73 %). Für den freigegebenen Umfang ist die Pipeline technisch
+abgeschlossen; ein Load wurde dafür noch nie ausgeführt.
+
 ## VISIT_DETAIL
 
 VISIT_DETAIL befindet sich im experimentellen Prototypstadium. Extraktion,
 Transformation und Prüfungen zu übergeordneten Visits und Personen sind
 vorhanden; die Ausgabe bildet 19 OMOP-Spalten ab. Ein Loader
 (`load/visit_detail_load.py`) existiert, ist aber ausschließlich synthetisch
-verifiziert und nie gegen `dev_omop` ausgeführt worden. Das Concept-Paar ist
-dokumentiert und vorgeschlagen (`docs/visit_detail_concept_approval_record.md`),
-aber nicht freigegeben; writes bleiben durch die Guards gesperrt.
+verifiziert und nie gegen `dev_omop` ausgeführt worden. Das Concept-Paar
+9201 / 32817 ist freigegeben: Entscheidung A des Dossiers
+`docs/visit_detail_concept_approval_record.md`, unterzeichnet am 21.12.2026,
+gebunden auf den Umfang normaler stationärer Aufenthalte. `--mapping-mode
+approved` löst es aus der Registry auf; writes bleiben weiterhin durch die
+Guards gesperrt und die kontrollierte Einzelbeladung ist noch nie ausgeführt
+worden.
+
+## CARE_SITE
+
+CARE_SITE ist ein **Identitätsmapping**, kein terminologisches Mapping: `care_site_id` =
+`orgaebene.oebeneid`, `care_site_name` = `oebenename`, `care_site_source_value` = `oebenekurz`.
+Die Reconciliation ist sauber (478 von 482 besuchten Orga-Einheiten aligniert, 0 fehlen, 0 Duplikate,
+0 verwaiste Zielzeilen); die 4 fehlenden sind negative Platzhalter-IDs. Die bestehenden 9.838
+CARE_SITE-IDs sind unverändert und wurden nicht neu geladen. Die Konfiguration liegt zentral in
+`mappings/care_site_mapping.json`; die Level-Regeln für `care_site_id` kommen daraus.
+**CS-D2 (2026-12-21)** füllt `care_site_id` nach `station_then_department`: im Pipeline-Scope
+(movementtype 157114 AND staytypeid 11) erhalten 6.402.496 von 6.402.841 Besuchszeilen (99,9946 %)
+eine Referenz, 345 bleiben null, und alle 157 benutzten Einheiten existieren in `dev_omop.care_site`
+(0 Fälle, die der Loader ablehnen würde). **CS-D1 (2026-12-21)** legt `place_of_service_concept_id` auf
+die CDM-Sentinel **0** („not mapped") fest – ein formaler Beschluss ohne klinische Bedeutung, kein
+terminologisches Mapping; das `Place of Service`-Vocabulary ist weiterhin nicht installiert und Katalog
+44133 (deckt alle 20 `orgatype`-Werte) hat im Quellsystem keine Labels, weshalb keine Konzepte angewandt
+werden. Alle neun Entscheidungen **CS-D1 … CS-D9** sind am 21.12.2026 von **Egor Porotikov** entschieden und
+als elektronische Protokolle im Dossier (§8) und in `decision_register` der Konfiguration recorded.
+**CS-D9 (2026-12-21)** füllt zusätzlich `visit_occurrence.care_site_id` mit der **ersten gültigen Station
+des Falls**: alle Aufenthalte des Falls (`fall_aufenthalt` über `fallid`), sortiert nach `beginn` (ohne
+`beginn` zuletzt) und bei Gleichstand nach `fallaufenthaltid`; erste `oebeneid_station`, die positiv,
+32-Bit-ganzzahlig **und** in `dev_omop.care_site` installiert ist; sonst NULL (kein Abteilungs-Fallback,
+kein Concept). Von 1.675.821 abgeschlossenen Fällen erhalten 1.675.683 (99,9918 %) eine Station, 138
+bleiben null; 0 positive Stations-IDs fehlen im Ziel. Die Regel liegt zentral in
+`visit_occurrence_unit_rule` derselben Konfiguration.
+CARE_SITE gilt damit für das geprüfte **Identitätsmapping als technisch abgeschlossen** (Dossier §10):
+Negative Platzhalter bleiben NULL und sind eine eigene DQ-Ursache, historische und `(INAKTIV)`-Einheiten
+dürfen bei verifizierter Identität referenziert werden, `location_id` bleibt NULL (LOCATION ist ein
+eigenes Projekt), die fehlende `organization_id` ist dokumentierte Schemaabweichung ohne DDL, es gibt
+bewusst keinen CARE_SITE-Loader (die Reconciliation bleibt Pflichtprüfung), und das UPDATE von NULL auf
+Concept 0 ist **nur vorbereitet** (`execution_authorised: false`) und wurde nicht ausgeführt.
+Die Bindung gilt ausschließlich für diese CARE_SITE-Entscheidungen: **keine** der 20
+`orgatype`-Zuordnungen ist freigegeben, die Katalogbindung bleibt `pending`, `approval.status` bleibt
+`pending`, keine bestehende `care_site_id` wurde geändert und kein anderer Approval-Status wurde
+berührt. Offen bleiben ausdrücklich die terminologische Klassifikation, `place_of_service_source_value`,
+LOCATION und die CS-D8-Ausführung.
 
 ## Gemeinsame ORBIS/OMOP Mapping Engine
 
@@ -181,6 +232,24 @@ Mehrdeutige, ungültige oder noch nicht freigegebene Zuordnungen bleiben
 entsprechend markiert; Katalogtexte allein erzeugen keine klinischen Mappings.
 Datenbankabfragen für Kataloge und Vocabulary sind lesend.
 
+## Projektstatus (Stand 21.12.2026, technischer Abschluss)
+
+| Domäne | Status | Grundlage |
+| --- | --- | --- |
+| **PERSON** | umgesetzt, real einfach geladen und geprüft | 18-Spalten-Vertrag, Gender-Mappings freigegeben, Zielbestand 1.640.270 Personen; `sex`-Katalogbindung bleibt bewusst `pending` |
+| **VISIT_OCCURRENCE** | **technisch abgeschlossen** (freigegebene Statuscodes + CS-D9) | 11→9201, 1→9202, Typ 32817 aus der Registry; `care_site_id` = erste gültige Station des Falls; 99,9918 % der 1.675.821 abgeschlossenen Fälle mit Station |
+| **VISIT_DETAIL** | Prototyp, fachlich freigegeben (Entscheidung A), Beladung offen | 19-Spalten-Vertrag, Paar 9201/32817 umfanggebunden, `care_site_id` nach `station_then_department`; Loader nur synthetisch verifiziert |
+| **CARE_SITE** | **technisch abgeschlossen** (Identitätsmapping), terminologisch offen | Ziel identitätsgleich mit `orgaebene` (9.838 Zeilen), CS-D1 … CS-D9 recorded, **CS-D9 validiert**, bewusst kein Loader |
+| **CONDITION_OCCURRENCE** | Phase 2.1: **read-only ausgeleuchtet**, Entscheidungsvorlage liegt vor, keine Implementierung | Diagnosekette `diagnosen`/`fall_diagnosen`/`fall_diag_arten`; von 29,67 Mio aktiven Klassifizierungen haben 78,84 % ein eindeutiges Standard-Ziel, 2,28 % sind mehrdeutig, 17,11 % ohne gültiges Condition-Concept; `run_condition_occurrence_readiness.py` (read-only); CD-D1 … CD-D12 als zwölf bestätigbare Regeln in `docs/condition_concept_approval_record.md` §8, Nachweis in `tests/` (§9), Ankreuztabelle §10 |
+
+Tests am 21.12.2026: **527 bestanden** (11 Opt-in-PostgreSQL-Tests skipped). Geprüft wurde rein lesend;
+es gab keine Datenbank-Writes, keine Bulk-Loads und keine Commits. Offene Punkte:
+`place_of_service_concept_id` ist in allen 9.838 Zeilen NULL (CS-D8 braucht eine Schreibautorisation),
+die `orgatype`-Klassifikation ist ungenehmigt, LOCATION ist ein eigenes Projekt, und die Herkunft der
+einen bestehenden `dev_omop.visit_detail`-Zeile (10518) ist ungeklärt. Prüfprotokoll:
+`docs/care_site_mapping_approval_record.md` §11. Der folgende Abschnitt ist der ältere Stand und wird
+von dieser Tabelle ersetzt.
+
 ## Entwicklungs- und Verifikationsstand
 
 Der folgende Stand ist im Fortschrittsbericht vom **15.12.2026** dokumentiert;
@@ -190,8 +259,10 @@ er wurde bei dieser README-Änderung nicht erneut gegen PostgreSQL geprüft:
   Validierung und kontrolliertem Laden umgesetzt. VISIT_DETAIL ist ein
   Prototyp; ein Loader existiert, ist aber ausschließlich synthetisch verifiziert
   und wurde nie gegen `dev_omop` ausgeführt.
-- **Synthetische Tests:** Die dokumentierte letzte Unit-Test-Baseline umfasst
-   309 bestandene Tests. Die Vergleichszahlen der Falltyp-Regelvorschläge stammen
+- **Synthetische Tests:** Die aktuelle Unit-Test-Baseline umfasst **459 bestandene
+   Tests** (Stand 21.12.2026, `python -m pytest tests`; zuletzt 420 vor CS-D9, 411 mit der
+   CARE_SITE-Zentralisierung, 372 vor der VISIT_OCCURRENCE-Registry-Anbindung).
+   Die Vergleichszahlen der Falltyp-Regelvorschläge stammen
   aus synthetischen Fixtures; die beiden `--mapping-shadow`-Läufe der
   VISIT-Runner sind dagegen read-only Messungen an den echten Schemas, jeweils
   nur als Aggregat berichtet.
@@ -233,6 +304,9 @@ dafür vorgesehene Testdatenbank ausgeführt werden. Details stehen in der
 
 - [Technische Dokumentation und bisherige README-Inhalte](docs/README_technical.md)
 - [Entwicklungsfortschritt](docs/etl_progress.md)
+- [CARE_SITE-Mapping-Festlegung und offene Entscheidungen](docs/care_site_mapping_approval_record.md)
+- [CONDITION_OCCURRENCE-Quellenanalyse (Phase 1)](docs/condition_occurrence_source_analysis.md)
+- [CONDITION_OCCURRENCE-Entscheidungsdossier CD-D1 … CD-D12 (Phase 2, unsigniert)](docs/condition_concept_approval_record.md)
 - [VISIT_OCCURRENCE-Mappingspezifikation](docs/visit_mapping_specification_v1.md)
 - [VISIT_DETAIL-Mappingspezifikation](docs/visit_detail_mapping_specification_v1.md)
 

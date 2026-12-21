@@ -8,6 +8,7 @@ from transform.visit_occurrence_transform import (
     OMOP_INTEGER_MAX,
     OMOP_INTEGER_MIN,
     OMOP_VISIT_OCCURRENCE_COLUMNS,
+    ApprovedVisitConceptRules,
     is_omop_integer,
 )
 
@@ -24,6 +25,7 @@ QUALITY_RECORD_COLUMNS = (
     "aggregated_status_ids",
     "record_status",
     "quality_issues",
+    "care_site_state",
 )
 
 
@@ -38,8 +40,14 @@ def _is_timezone_aware(value: object) -> bool:
 def validate_visit_occurrence(
     candidates: pd.DataFrame,
     status_records: pd.DataFrame,
+    *,
+    rules: ApprovedVisitConceptRules | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split included visits from excluded, invalid, pending-review, pending, and unmatched records."""
+    """Split included visits from excluded, invalid, pending-review, pending, and unmatched records.
+
+    A fall is classifiable only when ``rules`` approves one of its status codes, so without
+    approved rules every fall with status rows ends up ``pending_classification``.
+    """
     required_candidate_columns = {
         *OMOP_VISIT_OCCURRENCE_COLUMNS,
         "_source_record_number",
@@ -57,6 +65,11 @@ def validate_visit_occurrence(
         "_end_datetime",
         "_status_ids",
         "_matched_status_count",
+        "_concept_rules_applied",
+        "_care_site_state",
+        "_care_site_attendance_count",
+        "_care_site_skipped_negative_station_count",
+        "_care_site_skipped_absent_station_count",
     }
     missing = sorted(required_candidate_columns - set(candidates.columns))
     if missing:
@@ -94,6 +107,14 @@ def validate_visit_occurrence(
             issues.append("falltyp must be an integer")
         elif not is_omop_integer(fall_type):
             issues.append("falltyp is outside the signed 32-bit integer range")
+
+        # CS-D9: a case unit is an identity reference, so it is either null or a positive target id.
+        care_site_id = candidate["care_site_id"]
+        if care_site_id is not None and not pd.isna(care_site_id):
+            if not is_omop_integer(care_site_id):
+                issues.append("care_site_id is outside the signed 32-bit integer range")
+            elif care_site_id <= 0:
+                issues.append("care_site_id must be a positive CARE_SITE reference")
 
         if issues:
             record_status = "invalid"
@@ -139,10 +160,12 @@ def validate_visit_occurrence(
             classification_issue: str | None = None
             if candidate["_matched_status_count"] == 0:
                 classification_issue = "no matching fall_status rows"
-            elif 11 not in status_ids and 1 not in status_ids:
+            elif rules is None:
+                classification_issue = "no approved VISIT concept mapping (concept_rules_missing)"
+            elif rules.classify(status_ids) is None:
                 formatted_statuses = ", ".join(str(status_id) for status_id in status_ids)
                 classification_issue = (
-                    "no inpatient or outpatient classification status"
+                    "no approved inpatient or outpatient classification status"
                     + (f" (statuses: {formatted_statuses})" if formatted_statuses else "")
                 )
 
@@ -181,6 +204,7 @@ def validate_visit_occurrence(
                 ),
                 "record_status": record_status,
                 "quality_issues": "; ".join(issues),
+                "care_site_state": candidate["_care_site_state"],
             }
         )
 
@@ -219,6 +243,7 @@ def validate_visit_occurrence(
                 "aggregated_status_ids": pd.NA,
                 "record_status": record_status,
                 "quality_issues": "; ".join(status_issues),
+                "care_site_state": pd.NA,
             }
         )
 

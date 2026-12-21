@@ -2,14 +2,17 @@
 
 This module reuses the shared vocabulary engine (``OrbisCatalogResolver``,
 ``OrbisCatalogRepository``, ``LocalMappingRegistry``, ``ConceptLookup``,
-``VocabularyRepository``) and adds no second mapping engine. It resolves terminology only to
-report on it: the VISIT_DETAIL transformation is never modified here, and the clinical approval
-gate (``ApprovedVisitDetailConcepts``) stays the single source of loadable concepts.
+``VocabularyRepository``) and adds no second mapping engine. Shadow resolution only reports: the
+transformation is untouched. Approved resolution is a converter, not a bypass - it reads approved
+mappings from ``LocalMappingRegistry`` only and turns them into an ``ApprovedVisitDetailConcepts``
+record, so that record stays the single source of loadable concepts and stays closed whenever the
+registry has nothing approved.
 """
 
 from collections import Counter
 from collections.abc import Mapping
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
 import json
 from pathlib import Path
 from typing import Any
@@ -17,8 +20,10 @@ from typing import Any
 import pandas as pd
 from sqlalchemy.engine import Engine
 
+from shared.vocabulary.concept_lookup import ConceptLookup
 from shared.vocabulary.local_mapping import LocalMappingRegistry
 from shared.vocabulary.models import MappingStatus
+from shared.vocabulary.vocabulary_repository import VocabularyRepository
 from shared.vocabulary.orbis_catalog import (
     CatalogFieldBinding,
     KNOWN_ORBIS_CATALOGS,
@@ -27,6 +32,7 @@ from shared.vocabulary.orbis_catalog import (
 from shared.vocabulary.visit_detail_contract import (
     DETAIL_CONCEPT_TARGET_FIELD,
     MOVEMENTTYPE_SOURCE_FIELD,
+    REQUIRED_ROLES,
     STAYTYPEID_SOURCE_FIELD,
     TYPE_CONCEPT_SOURCE_SYSTEM,
     is_unverified_version,
@@ -37,6 +43,9 @@ from validation.visit_detail_validation import ApprovedVisitDetailConcepts
 DEFAULT_VISIT_DETAIL_MAPPING_PATH = (
     Path(__file__).resolve().parents[1] / "mappings" / "visit_detail_mapping.json"
 )
+MAPPING_MODE_SHADOW = "shadow"
+MAPPING_MODE_APPROVED = "approved"
+MAPPING_MODES = (MAPPING_MODE_SHADOW, MAPPING_MODE_APPROVED)
 _SHADOW_REQUIRED_COLUMNS = (
     "_movementtype_integer",
     "_staytypeid_integer",
@@ -310,6 +319,153 @@ def build_approved_visit_detail_concepts(
         approved_by=reviewer.strip(),
         approved_at=as_of.isoformat(),
         provenance=provenance.strip(),
+    )
+
+
+def resolve_mapping_mode(mode: str | None) -> str:
+    """Return the validated mapping mode, defaulting to the non-applying shadow mode."""
+    if mode is None:
+        return MAPPING_MODE_SHADOW
+    if not isinstance(mode, str) or mode.strip().casefold() not in MAPPING_MODES:
+        raise ValueError("mapping mode must be shadow or approved")
+    return mode.strip().casefold()
+
+
+def _review_date(value: str) -> str:
+    """Reduce a registry ISO timestamp to the ISO date an approval record requires."""
+    try:
+        return datetime.fromisoformat(value.strip()).date().isoformat()
+    except ValueError:
+        return date.fromisoformat(value.strip()).isoformat()
+
+
+def registry_approval_metadata(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Read reviewer, review date and provenance from the registry records only.
+
+    The registry is the single source of truth for approved VISIT_DETAIL mappings, so nothing here
+    accepts a reviewer, a date or a provenance from anywhere else and nothing is defaulted. Both
+    concept roles must carry the same complete approval, because one reviewer signs the pair.
+    """
+    registry: LocalMappingRegistry = config["mapping_registry"]
+    roles: dict[str, dict[str, Any]] = {}
+    for role_name in REQUIRED_ROLES:
+        role = config["concept_roles"][role_name]
+        resolution = registry.resolve(role["source_system"], role["source_code"])
+        if not resolution.candidates:
+            raise ValueError(f"{role_name}: approved mapping is missing from the registry")
+        if len(resolution.candidates) > 1:
+            raise ValueError(f"{role_name}: approved mapping is ambiguous in the registry")
+        mapping = resolution.candidates[0]
+        if mapping.approval_status != "approved":
+            raise ValueError(
+                f"{role_name}: registry mapping has status "
+                f"{mapping.approval_status}; pending mappings are never resolved"
+            )
+        missing = [
+            key
+            for key, value in (
+                ("reviewed_by", mapping.reviewed_by),
+                ("reviewed_at", mapping.reviewed_at),
+                ("provenance", mapping.provenance),
+            )
+            if not (isinstance(value, str) and value.strip())
+        ]
+        if missing:
+            raise ValueError(
+                f"{role_name}: approved mapping is missing " + ", ".join(missing)
+            )
+        if mapping.target_concept_id is None:
+            raise ValueError(f"{role_name}: approved mapping carries no target concept")
+        roles[role_name] = {
+            "reviewer": mapping.reviewed_by.strip(),
+            "reviewed_at": _review_date(mapping.reviewed_at),
+            "provenance": mapping.provenance.strip(),
+            "target_concept_id": int(mapping.target_concept_id),
+            "vocabulary_version": mapping.vocabulary_version,
+        }
+    if len({entry["reviewer"] for entry in roles.values()}) > 1:
+        raise ValueError("VISIT_DETAIL concept roles are approved by different reviewers")
+    if len({entry["reviewed_at"] for entry in roles.values()}) > 1:
+        raise ValueError("VISIT_DETAIL concept roles are approved on different dates")
+    return {
+        "reviewer": roles[REQUIRED_ROLES[0]]["reviewer"],
+        "reviewed_at": roles[REQUIRED_ROLES[0]]["reviewed_at"],
+        "provenance": " | ".join(
+            f"{role_name}: {roles[role_name]['provenance']}" for role_name in REQUIRED_ROLES
+        ),
+        "roles": roles,
+    }
+
+
+@dataclass(frozen=True)
+class ResolvedVisitDetailMapping:
+    """Approved concepts plus the registry evidence they were read from."""
+
+    approvals: ApprovedVisitDetailConcepts
+    target_schema: str
+    roles: Mapping[str, Any]
+
+    def as_report(self) -> dict[str, Any]:
+        """Aggregate, identifier-free description of the resolved approval."""
+        return {
+            "mapping_mode": MAPPING_MODE_APPROVED,
+            "resolved_from": "local_mapping_registry",
+            "applied_to_transformation": True,
+            "approval_gate_bypassed": False,
+            "target_schema": self.target_schema,
+            "visit_detail_concept_id": self.approvals.visit_detail_concept_id,
+            "visit_detail_type_concept_id": self.approvals.visit_detail_type_concept_id,
+            "approved_by": self.approvals.approved_by,
+            "approved_at": self.approvals.approved_at,
+            "vocabulary_versions": {
+                role_name: self.roles[role_name]["vocabulary_version"]
+                for role_name in sorted(self.roles)
+            },
+        }
+
+
+def resolve_approved_visit_detail_concepts(
+    engine: Engine | None,
+    *,
+    config: Mapping[str, Any] | None = None,
+    target_schema: str = "dev_omop",
+    concept_lookup: Any | None = None,
+    as_of_date: date | None = None,
+) -> ResolvedVisitDetailMapping:
+    """Build the loadable concept pair from the registry and the installed vocabulary only.
+
+    Read-only: configuration plus ``read_only_connection`` vocabulary reads, no writes. Every
+    incomplete, ambiguous or unapproved state raises, so approved mode can never degrade into a
+    hardcoded or inferred concept id.
+    """
+    detail_config = (
+        dict(config) if config is not None else load_visit_detail_mapping_config()
+    )
+    adapter = describe_adapter_blockers(detail_config)
+    if not adapter["activatable"]:
+        raise ValueError(
+            "VISIT_DETAIL approved mapping mode is blocked: "
+            + ", ".join(adapter["blockers"])
+            + "; pending mappings are never auto-approved"
+        )
+    metadata = registry_approval_metadata(detail_config)
+    lookup = concept_lookup
+    if lookup is None:
+        if engine is None:
+            raise ValueError("approved mapping mode requires an engine or a concept lookup")
+        lookup = ConceptLookup(VocabularyRepository(engine, schema=target_schema))
+    approvals = build_approved_visit_detail_concepts(
+        detail_config,
+        lookup,
+        reviewer=metadata["reviewer"],
+        reviewed_at=metadata["reviewed_at"],
+        provenance=metadata["provenance"],
+        as_of_date=as_of_date,
+    )
+    return ResolvedVisitDetailMapping(
+        approvals=approvals,
+        target_schema=target_schema,
+        roles=metadata["roles"],
     )
 
 

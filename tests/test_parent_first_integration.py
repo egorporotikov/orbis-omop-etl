@@ -34,6 +34,7 @@ from run_visit_occurrence_postgres_etl import (
 )
 from transform.visit_detail_transform import OMOP_VISIT_DETAIL_COLUMNS
 from transform.visit_occurrence_transform import OMOP_VISIT_OCCURRENCE_COLUMNS
+from synthetic_visit_rules import approved_visit_rules
 from validation.visit_detail_validation import ApprovedVisitDetailConcepts
 
 FALL_ID = 2001
@@ -349,6 +350,7 @@ class ParentFirstIntegrationTests(unittest.TestCase):
             visit_id,
             source_schema="main",
             target_schema="main",
+            rules=approved_visit_rules(),
         )
 
     def _load_parent(self, visit_id: int = FALL_ID):
@@ -358,6 +360,7 @@ class ParentFirstIntegrationTests(unittest.TestCase):
             authorized=True,
             source_schema="main",
             target_schema="main",
+            rules=approved_visit_rules(),
         )
 
     def _dry_run_detail(self, detail_id: int = 3001, **kwargs):
@@ -366,6 +369,7 @@ class ParentFirstIntegrationTests(unittest.TestCase):
             detail_id,
             source_schema="main",
             target_schema="main",
+            visit_rules=approved_visit_rules(),
             **kwargs,
         )
 
@@ -384,6 +388,7 @@ class ParentFirstIntegrationTests(unittest.TestCase):
             target_schema="main",
             approved_concepts=approved_concepts,
             care_site_rule=care_site_rule,
+            visit_rules=approved_visit_rules(),
         )
 
     def test_full_chain_loads_person_visit_detail_and_care_site(self) -> None:
@@ -587,6 +592,7 @@ class ParentFirstIntegrationTests(unittest.TestCase):
                 authorized=True,
                 source_schema="main",
                 target_schema="main",
+                visit_rules=approved_visit_rules(),
             )
         self.assertEqual(self._ids(self.detail, "visit_detail_id"), [])
 

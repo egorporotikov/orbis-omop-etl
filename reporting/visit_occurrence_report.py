@@ -5,6 +5,12 @@ from pathlib import Path
 
 import pandas as pd
 
+from transform.visit_occurrence_care_site import (
+    CARE_SITE_STATE_ABSENT_IN_TARGET,
+    CARE_SITE_STATE_ASSIGNED,
+    CARE_SITE_STATE_NEGATIVE_PLACEHOLDER,
+    CARE_SITE_STATE_NOT_RESOLVED,
+)
 from validation.visit_occurrence_validation import QUALITY_RECORD_COLUMNS
 
 
@@ -13,6 +19,7 @@ DIAGNOSTIC_GROUP_COLUMNS = (
     "record_status",
     "quality_issues",
 )
+CARE_SITE_STATE_COLUMN = "care_site_state"
 
 
 def summarize_visit_occurrence_quality(
@@ -21,6 +28,7 @@ def summarize_visit_occurrence_quality(
     """Return aggregate metrics and quality-issue group counts without row details."""
     required_columns = {
         *DIAGNOSTIC_GROUP_COLUMNS,
+        CARE_SITE_STATE_COLUMN,
         "aufndat",
         "entldat",
         "falltyp",
@@ -35,6 +43,7 @@ def summarize_visit_occurrence_quality(
     falls = quality_records.loc[quality_records["record_type"] == "fall"]
     issues = falls["quality_issues"].astype("string").fillna("")
     statuses = falls["record_status"]
+    states = falls[CARE_SITE_STATE_COLUMN].astype("string").fillna("")
     missing_start = _missing_source_values(falls["aufndat"])
     missing_end = _missing_source_values(falls["entldat"])
     metrics = {
@@ -51,6 +60,15 @@ def summarize_visit_occurrence_quality(
         "missing_classification_statuses": int(
             issues.str.contains("no matching fall_status rows", regex=False, na=False).sum()
         ),
+        # CS-D9: which case unit the visit got, aggregate only
+        "care_site_from_first_station": int(states.eq(CARE_SITE_STATE_ASSIGNED).sum()),
+        "care_site_negative_station_placeholder_cases": int(
+            states.eq(CARE_SITE_STATE_NEGATIVE_PLACEHOLDER).sum()
+        ),
+        "care_site_station_absent_in_target_cases": int(
+            states.eq(CARE_SITE_STATE_ABSENT_IN_TARGET).sum()
+        ),
+        "care_site_case_units_unresolved": int(states.eq(CARE_SITE_STATE_NOT_RESOLVED).sum()),
     }
     grouped_counts = (
         quality_records.groupby(list(DIAGNOSTIC_GROUP_COLUMNS), dropna=False)

@@ -6,24 +6,35 @@ pipelines describe catalog bindings consistently. No database, no network, no pa
 """
 
 from datetime import datetime
+from copy import deepcopy
 import json
 from pathlib import Path
 import unittest
 
 from shared.person_gender_mapping import PersonGenderMapper
 from shared.visit_detail_mapping import describe_adapter_blockers, load_visit_detail_mapping_config
-from shared.visit_occurrence_mapping import load_visit_mapping_config
+from shared.visit_occurrence_mapping import (
+    describe_visit_adapter_blockers,
+    load_visit_mapping_config,
+)
 from shared.vocabulary.orbis_catalog import KNOWN_ORBIS_CATALOGS
 from shared.vocabulary.visit_detail_contract import (
     MOVEMENTTYPE_SOURCE_FIELD,
     STAYTYPEID_SOURCE_FIELD,
+    is_unverified_version,
+    normalize_visit_detail_mapping_config,
 )
 
 
 MAPPING_DIR = Path(__file__).resolve().parents[1] / "mappings"
 FEMALE_CATALOG_CODE = "13061"
 MALE_CATALOG_CODE = "13062"
-ALLOWED_REVIEWERS = {"user-provided"}
+# The only reviewer identities this repository is allowed to carry. A value outside this set means
+# an identity was invented somewhere, which the mapping discipline forbids.
+ALLOWED_REVIEWERS = {"user-provided", "Egor Porotikov"}
+REVIEWER = "Egor Porotikov"
+REVIEW_DATE = "2026-12-21"
+RECORD_ID = "VD-APPR-2026-12-18"
 
 
 def load_raw(name: str) -> dict:
@@ -67,8 +78,9 @@ class PersonBindingConsolidationTests(unittest.TestCase):
 class VisitOccurrenceBindingConsolidationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.raw = load_raw("visit_occurrence_mapping.json")
+        self.visit = load_visit_mapping_config()
 
-    def test_confirmed_lid_binding_and_pending_clinical_mappings(self) -> None:
+    def test_confirmed_lid_binding_and_signed_clinical_mappings(self) -> None:
         binding = self.raw["catalog_binding"]
         self.assertEqual(self.raw["source_field"], "ORBIS.fall_status.fallstatus")
         self.assertEqual(self.raw["source_catalog_id"], 85656)
@@ -77,15 +89,59 @@ class VisitOccurrenceBindingConsolidationTests(unittest.TestCase):
         self.assertEqual(binding["mapping_code_field"], "lid")
         self.assertIn("project user", binding["provenance"])
         self.assertEqual(
-            {record["source_code"]: record["target_concept_id"] for record in self.raw["mappings"]},
-            {"1": 9202, "11": 9201},
+            {
+                (record["source_code"], record["source_system"]): record["target_concept_id"]
+                for record in self.raw["mappings"]
+            },
+            {
+                ("1", "ORBIS.fall_status.fallstatus"): 9202,
+                ("11", "ORBIS.fall_status.fallstatus"): 9201,
+                ("fall_status", "ORBIS.visit_occurrence.visit_type_concept"): 32817,
+            },
         )
         for record in self.raw["mappings"]:
-            self.assertEqual(record["approval_status"], "pending")
+            self.assertEqual(record["approval_status"], "approved")
+            self.assertEqual(record["reviewed_by"], REVIEWER)
+            self.assertEqual(record["reviewed_at"], REVIEW_DATE)
+            self.assertTrue(record["approved_scope"])
+            self.assertTrue(record["approved_limitation"])
+            self.assertIn("reviewer instruction of 2026-12-21", record["decision_reference"])
+            self.assertFalse(is_unverified_version(record["vocabulary_version"]))
+            self.assertIn("not a clinical approval", record["version_pinning_basis"])
+        status = [
+            record
+            for record in self.raw["mappings"]
+            if record["source_system"] == self.raw["source_field"]
+        ]
+        for record in status:
             self.assertEqual(record["source_catalog_id"], 85656)
-            self.assertNotIn("reviewed_by", record)
-            self.assertNotIn("reviewed_at", record)
-            self.assertEqual(record["vocabulary_version"], "UNVERIFIED")
+        self.assertNotIn(
+            "source_catalog_id",
+            next(
+                record
+                for record in self.raw["mappings"]
+                if record["source_system"] != self.raw["source_field"]
+            ),
+            "the provenance type concept has no source catalog; it is not a catalog classification",
+        )
+
+    def test_visit_concept_roles_carry_the_reviewed_precedence(self) -> None:
+        roles = self.raw["concept_roles"]
+        self.assertEqual(
+            set(roles), {"visit_concept_id", "visit_type_concept_id"}
+        )
+        status_role = roles["visit_concept_id"]
+        self.assertEqual(status_role["match"], "approved_status_codes")
+        self.assertEqual(status_role["source_system"], self.raw["source_field"])
+        self.assertEqual(status_role["precedence"], ["11", "1"])
+        self.assertEqual(status_role["required_domain"], "Visit")
+        self.assertTrue(status_role["requires_standard"])
+        self.assertNotIn("source_code", status_role)
+        type_role = roles["visit_type_concept_id"]
+        self.assertEqual(type_role["match"], "single_code")
+        self.assertEqual(type_role["required_domain"], "Type Concept")
+        self.assertNotEqual(type_role["source_system"], self.raw["source_field"])
+        self.assertEqual(describe_visit_adapter_blockers(self.visit)["activatable"], True)
 
 
 class VisitDetailBindingConsolidationTests(unittest.TestCase):
@@ -117,26 +173,89 @@ class VisitDetailBindingConsolidationTests(unittest.TestCase):
         self.assertEqual(classification["binding_status"], "pending")
         self.assertIsNone(self.config["binding_by_source_field"][STAYTYPEID_SOURCE_FIELD].mapping_code_field)
 
-    def test_detail_concept_targets_stay_unapproved(self) -> None:
-        self.assertEqual(self.raw["mappings"][0]["approval_status"], "pending")
-        self.assertNotIn("reviewed_by", self.raw["mappings"][0])
-        self.assertNotIn("reviewed_at", self.raw["mappings"][0])
+    def test_detail_concept_targets_are_approved_exactly_within_the_signed_scope(self) -> None:
+        records = self.raw["mappings"]
+        keys = {(record["source_system"], record["source_code"]) for record in records}
+        self.assertEqual(
+            keys,
+            {
+                ("ORBIS.visit_detail.visit_detail_type_concept", "attendance"),
+                (MOVEMENTTYPE_SOURCE_FIELD, "157114"),
+            },
+        )
+        self.assertEqual(
+            len(records), 2, "decision A approved exactly two records; no scope expansion allowed"
+        )
+        expected_versions = {
+            "ORBIS.visit_detail.visit_detail_type_concept": "Type Concept 20260202",
+            MOVEMENTTYPE_SOURCE_FIELD: "Visit 20211216",
+        }
+        expected_targets = {
+            "ORBIS.visit_detail.visit_detail_type_concept": 32817,
+            MOVEMENTTYPE_SOURCE_FIELD: 9201,
+        }
+        target_versions = {
+            target["concept_id"]: target["vocabulary_version"]
+            for target in self.raw["target_concepts"]
+        }
+        for record in records:
+            self.assertEqual(record["approval_status"], "approved")
+            self.assertEqual(record["reviewed_by"], REVIEWER)
+            self.assertEqual(record["reviewed_at"], REVIEW_DATE)
+            self.assertEqual(record["target_concept_id"], expected_targets[record["source_system"]])
+            self.assertIn(RECORD_ID, record["decision_reference"])
+            self.assertIn("option A", record["decision_reference"])
+            self.assertIn("visit_detail_concept_approval_record.md", record["decision_reference"])
+            self.assertEqual(
+                record["approved_scope"],
+                "normal inpatient attendance intervals only: ORBIS.fall_aufenthalt rows with "
+                "movementtype = 157114 AND staytypeid = 11",
+            )
+            self.assertIn("general inpatient concept", record["approved_limitation"])
+            self.assertIn("CARE_SITE", record["approved_limitation"])
+            self.assertIn("do not infer ICU or isolation", record["approved_limitation"])
+            self.assertEqual(
+                record["vocabulary_version"], expected_versions[record["source_system"]]
+            )
+            self.assertFalse(is_unverified_version(record["vocabulary_version"]))
+            self.assertEqual(
+                record["vocabulary_version"],
+                record["installed_vocabulary_version_measured"],
+            )
+            self.assertEqual(
+                record["vocabulary_version"], target_versions[record["target_concept_id"]]
+            )
+            self.assertIn("APPROVED 2026-12-21", record["provenance"])
+        movementtype = next(
+            record
+            for record in self.raw["mappings"]
+            if record["source_code"] == "157114"
+        )
+        self.assertEqual(movementtype["target_concept_id"], 9201)
+        self.assertEqual(movementtype["source_catalog_id"], 12511)
+        self.assertIn("not clinical approval", movementtype["provenance"])
         for candidate in self.raw["pending_target_candidates"]:
             self.assertEqual(candidate["approval_status"], "pending")
             self.assertIsNone(candidate["target_concept_id"])
 
-    def test_adapter_remains_inactive_after_the_binding_consolidation(self) -> None:
+    def test_adapter_is_activatable_only_after_the_recorded_signature(self) -> None:
         adapter = describe_adapter_blockers(self.config)
-        self.assertFalse(adapter["activatable"])
-        self.assertEqual(
-            adapter["blockers"],
-            [
-                "visit_detail_concept_id:local_mapping_missing",
-                "visit_detail_type_concept_id:mapping_not_approved",
-                "visit_detail_type_concept_id:reviewer_identity_missing",
-                "visit_detail_type_concept_id:vocabulary_version_unverified",
-            ],
+        self.assertTrue(adapter["activatable"])
+        self.assertEqual(adapter["blockers"], [])
+        unsigned = deepcopy(self.raw)
+        for record in unsigned["mappings"]:
+            record["approval_status"] = "pending"
+        self.assertFalse(
+            describe_adapter_blockers(
+                normalize_visit_detail_mapping_config(unsigned)
+            )["activatable"],
+            "removing the signature must re-block: activatable rests on the reviewer fields alone",
         )
+        unsigned_reviewer = deepcopy(self.raw)
+        for record in unsigned_reviewer["mappings"]:
+            del record["reviewed_by"]
+        with self.assertRaises(ValueError):
+            normalize_visit_detail_mapping_config(unsigned_reviewer)
 
 
 class CrossPipelineConsistencyTests(unittest.TestCase):
@@ -180,18 +299,71 @@ class CrossPipelineConsistencyTests(unittest.TestCase):
         ]
         self.assertTrue({value for value in recorded} <= ALLOWED_REVIEWERS)
         self.assertTrue(all(record.get("reviewed_by") for record in self.gender["mappings"]))
-        self.assertTrue(
-            all(
-                record.get("reviewed_by") is None and record.get("reviewed_at") is None
-                for record in self.visit["mappings"] + self.detail_raw["mappings"]
-            )
+        self.assertEqual(
+            [record["reviewed_by"] for record in self.gender["mappings"]],
+            ["user-provided"] * len(self.gender["mappings"]),
+        )
+        # Both VISIT pipelines are signed by the same reviewer on the same date; the two decisions
+        # stay separate records, so equality here is not a shared approval.
+        for records in (self.visit["mappings"], self.detail_raw["mappings"]):
+            self.assertEqual({record["reviewed_by"] for record in records}, {REVIEWER})
+            self.assertEqual({record["reviewed_at"] for record in records}, {REVIEW_DATE})
+
+        self.assertEqual(len(self.visit["mappings"]), 3)
+        self.assertEqual(len(self.detail_raw["mappings"]), 2)
+
+    def test_both_visit_pipelines_are_pinned_to_measured_versions(self) -> None:
+        occurrence = {
+            target["concept_id"]: target["vocabulary_version"]
+            for target in self.visit["target_concepts"]
+        }
+        self.assertEqual(
+            occurrence,
+            {
+                9201: "Visit 20211216",
+                9202: "Visit 20211216",
+                32817: "Type Concept 20260202",
+            },
+        )
+        self.assertFalse(
+            any(is_unverified_version(version) for version in occurrence.values())
+        )
+        for record in self.visit["mappings"]:
+            self.assertIn("version_pinned_on", record)
+            self.assertEqual(record["version_pinned_on"], REVIEW_DATE)
+            self.assertIn("not a clinical approval", record["version_pinning_basis"])
+        detail = {
+            target["concept_id"]: target["vocabulary_version"]
+            for target in self.detail["target_concepts"]
+        }
+        self.assertEqual(
+            detail,
+            {32817: "Type Concept 20260202", 9201: "Visit 20211216"},
+        )
+        self.assertFalse(
+            any(is_unverified_version(version) for version in detail.values())
         )
 
-    def test_vocabulary_versions_stay_unverified_in_every_pipeline(self) -> None:
-        versions = {
-            target["vocabulary_version"] for target in self.visit["target_concepts"]
-        } | {target["vocabulary_version"] for target in self.detail["target_concepts"]}
-        self.assertEqual(versions, {"UNVERIFIED"})
+    def test_the_signature_is_the_only_thing_that_made_the_adapter_activatable(self) -> None:
+        approved = [
+            record["source_system"]
+            for record in self.detail_raw["mappings"]
+            if record["approval_status"] == "approved"
+        ]
+        self.assertEqual(len(approved), 2)
+        self.assertTrue(describe_adapter_blockers(self.detail)["activatable"])
+        for record in self.detail_raw["mappings"]:
+            self.assertEqual(record["reviewed_by"], REVIEWER)
+            self.assertEqual(record["reviewed_at"], REVIEW_DATE)
+            self.assertIn("version_pinned_on", record)
+            self.assertIn("not a clinical approval", record["version_pinning_basis"])
+        self.assertTrue(self.detail_raw["approval_proposal"]["still_open_after_decision"])
+        self.assertEqual(
+            self.detail_raw["approval_proposal"]["not_applied_because"], []
+        )
+        self.assertEqual(
+            self.detail_raw["approval_proposal"]["applied_to_transformation"], False
+        )
 
 
 if __name__ == "__main__":

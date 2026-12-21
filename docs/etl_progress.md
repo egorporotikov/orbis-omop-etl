@@ -88,7 +88,7 @@ Ergänzung 18.12.2026, Vocabulary-Mapping-Schatten für VISIT_DETAIL: Die Pipeli
 
 Gemessene Evidenz für die beiden offenen Katalogbindungen (nur Aggregate, volle Population): `fall_aufenthalt.movementtype` hat genau einen Katalog mit `dbuid`-Überschneidung, über alle Kataloge hinweg 0 über `lid` und 0 über `cc`; die dokumentierte Vergleichsmessung vom 17.12.2026 nennt 19.092.516 Zeilen und 4 Codes mit 100 % `dbuid` und 0 % `lid` gegen Katalog 12511. `fall_aufenthalt.staytypeid` deckt alle 6 verschiedenen Codes und 19.097.135 von 19.097.135 nicht-leeren Zeilen (100 %) über `lid` des Katalogs 85656 ab, über `dbuid` und `cc` 0; dieselben Codes stehen aber in 963 weiteren Katalogen, und 85656 ist bereits als Katalog von `fall_status.fallstatus` bestätigt, während Katalog 85665 den Code 13 für `halbstationaer` verwendet. beides ist Wertübereinstimmung, keine bindungsnachweis. Beide bindings bleiben deshalb `pending`, und `discover_catalog_binding()` meldet für `movementtype` weiterhin `pending_review` mit `ambiguous` und Konfidenz `none`, weil Spaltendkommentar, Fremdschlüssel und strukturierte Metadaten fehlen. Der Resolver liest `v_catalog_lang` für beide Felder nicht. *(Messstand dieses Absatzes; nach der Konsolidierung am selben Tag ist `movementtype` durch den Projektnutzer bestätigt und `verified` – siehe „Katalogbindungen konsolidiert, 18.12.2026“ unten.)*
 
-Kein erfundenes Zielkonzept: für `visit_detail_concept_id` stehen zwei Kandidaten ohne Ziel (`movementtype=157114`, `staytypeid=11`, `target_concept_id: null`), weil die Wahl eines Visit-Domain-Konzepts mit freigegebener Eltern-Kind-Hierarchie die offene Roadmap F1 ist. Einziger Mapping-Datensatz ist der Kandidat 32817 (EHR) für `visit_detail_type_concept_id` mit `approval_status: pending` und ohne `reviewed_by`/`reviewed_at`; genau diese Wiederverwendung eines Typkonzepts aus einer anderen Tabelle verlangt die VISIT_DETAIL-Mapping-Spezifikation in Abschnitt 7 als Prüfschritt. Installierte Vocabulary-Versionen wurden am 18.12.2026 gemessen: `Visit 20211216` und `Type Concept 20260202`; 9201, 9202 und 9203 sind installierte Standard-Konzepte der Domain Visit (gültig 1970-01-01..2099-12-31), 32817 ist ein installiertes Standard-Konzept der Domain Type Concept (gültig 2020-08-20..2099-12-31). Die Konfiguration hält `vocabulary_version` trotzdem auf `UNVERIFIED`, weil das Festlegen eine Prüferhandlung ist und als offener Punkt dokumentiert bleibt. Der Freigabe-Adapter meldet folgerichtig `activatable=false` mit den Blockierern `catalog_binding_not_verified`, `local_mapping_missing`, `mapping_not_approved`, `reviewer_identity_missing` und `vocabulary_version_unverified`; er wirft statt eine Teilfreigabe zurückzugeben. *(Nach der Konsolidierung unten meldet er weiterhin `activatable=false`, jetzt mit vier Blockierern: `catalog_binding_not_verified` ist für das Rollenfeld `visit_detail_concept_id` weggefallen, weil die Bindung jetzt bestätigt ist.)*
+Kein erfundenes Zielkonzept: für `visit_detail_concept_id` stehen zwei Kandidaten ohne Ziel (`movementtype=157114`, `staytypeid=11`, `target_concept_id: null`), weil die Wahl eines Visit-Domain-Konzepts mit freigegebener Eltern-Kind-Hierarchie die offene Roadmap F1 ist. Einziger Mapping-Datensatz ist der Kandidat 32817 (EHR) für `visit_detail_type_concept_id` mit `approval_status: pending` und ohne `reviewed_by`/`reviewed_at`; genau diese Wiederverwendung eines Typkonzepts aus einer anderen Tabelle verlangt die VISIT_DETAIL-Mapping-Spezifikation in Abschnitt 7 als Prüfschritt. Installierte Vocabulary-Versionen wurden am 18.12.2026 gemessen: `Visit 20211216` und `Type Concept 20260202`; 9201, 9202 und 9203 sind installierte Standard-Konzepte der Domain Visit (gültig 1970-01-01..2099-12-31), 32817 ist ein installiertes Standard-Konzept der Domain Type Concept (gültig 2020-08-20..2099-12-31). Die Konfiguration hält `vocabulary_version` trotzdem auf `UNVERIFIED`, weil das Festlegen eine Prüferhandlung ist und als offener Punkt dokumentiert bleibt. Der Freigabe-Adapter meldet folgerichtig `activatable=false` mit den Blockierern `catalog_binding_not_verified`, `local_mapping_missing`, `mapping_not_approved`, `reviewer_identity_missing` und `vocabulary_version_unverified`; er wirft statt eine Teilfreigabe zurückzugeben. *(Nach der Konsolidierung unten meldet er weiterhin `activatable=false`, jetzt mit vier Blockierern: `catalog_binding_not_verified` ist für das Rollenfeld `visit_detail_concept_id` weggefallen, weil die Bindung jetzt bestätigt ist. Nach dem Implementierungsschritt vom 21.12.2026 unten meldet er weiterhin `activatable=false`, jetzt mit sechs Blockierern (nach dem Versionspinnen desselben Tages wieder vier): `visit_detail_concept_id` ist nicht mehr `local_mapping_missing`, weil der Registry-Eintrag mit Ziel 9201 jetzt existiert, sondern wie `visit_detail_type_concept_id` über `mapping_not_approved`, `reviewer_identity_missing` und zunächst `vocabulary_version_unverified`.)*
  Verifiziert ist der Schattenpfad mit `tests/test_visit_detail_mapping.py` (39 Tests, nur synthetische Vorgabedaten und In-Memory-SQLite) und kann nicht schreiben.
 
 Ergänzung 18.12.2026, Mapping-Prüftabelle und Blocker (read-only, nur Aggregate): Strukturprüfung zuerst – `movementtype`, `movementtypebegin`, `movementtypeend` und `staytypeid` sind allesamt ganzzahlig, nullbar und haben **keinen Spaltentext**; `fall_aufenthalt` deklariert **gar keine Fremdschlüssel**. Damit fehlt jede strukturierte Bindungsgrundlage. Für `movementtype` gegen Katalog 12511: 8 Katalogeinträge, `dbuid` trägt die numerischen Codes, `lid` trägt die Enum-Namen (ATTENDANCE, ADMISSION, DISCHARGE, ABSENCE, …), `cc` ist in allen 8 Zeilen null; die Quelle nutzt 4 der 8 Einträge. Übereinstimmung über alle Kataloge hinweg, sowohl in `v_catalog_lang` als auch in `catalogdef`: `dbuid` genau **1** Katalog, `lid` **0**, `cc` **0**; aufgelöst werden 19.097.135 von 19.097.135 Zeilen und 4 von 4 Codes über `dbuid`. Das ist die stärkste Schlüsselevidenz im Projekt, aber weiterhin keine deklarierte Bindung, also bleibt `movementtype` auf `pending` mit `input_code_field: dbuid` und `mapping_code_field: null`. Für `staytypeid` wurde Katalog 85656 **nicht** vorausgesetzt, sondern gegen alle Kataloge neu gerankt: 0 Kataloge über `dbuid`, 0 über `cc`, 953 über `lid` in `v_catalog_lang` (963 in `catalogdef`), und **43** Kataloge decken alle 6 Codes über `lid` vollständig. Nur 85656 hat dabei Aufenthaltsarten-Labels (neutral, ambulant, Notfall, vorstationär, stationär, nachstationär, teilstationär, z.Zt. verlegt, Begleitperson; 6 von 9 von `staytypeid` genutzt); die übrigen 42 tragen fremde Enumerationen. Zusätzlich nutzt `fall_status.fallstatus` exakt dieselben 6 Werte (Überschneidung 6 von 6, keine fehlenden Werte in 85656 für beide Spalten), und 85656 ist bereits als Katalog dieser Statusspalte bestätigt. Ob ein Katalog zwei Spalten bedient oder die Werteliste ein Zufall der Codevergabe ist, muss die Quellenverantwortung entscheiden; `staytypeid` bleibt deshalb `pending`. Kandidatenraum aus dem installierten Vocabulary: `visit_detail_concept_id` verlangt Domain Visit – installiert sind 263 Standard-Konzepte in dieser Domain, davon aber nur **20** aus der Vocabulary `Visit` (Rest: NUCC 162, CMS Place of Service 52, Medicare Specialty 25, UB04 Typ bill 4); innerhalb der `Visit`-Vocabulary hängen unter 9201 die Konzepte 32760 (Isolation in inpatient setting, 1 Stufe) und 32037 (Intensive Care, 2 Stufen), unter 9202 die Konzepte 581477, 581479, 32693 und 705159. Für `visit_detail_type_concept_id` (Domain Type Concept, 81 Standard-Konzepte von 3.857) liefert die Installation **keinen** Mechanismus, der ein Typkonzept spezifisch für VISIT_DETAIL erlaubt: `concept_ancestor` enthält nur 152 Type-Concept-Kanten von 76.438.868 (EHR 32817 hat genau eine Kante auf sich selbst) und kein Typkonzept steht in einer Beziehung zu einem Visit-Domain-Konzept; vorhanden ist nur die `Subsumes`-Hierarchie in `concept_relationship` (32817 subsumiert 24 schärfere Standard-Typkonzepte, u. a. 32827 EHR encounter record, 32828 EHR episode record, 32829 EHR inpatient note, 32834 EHR outpatient note). Aus diesem Raum wurde **kein** Konzept ausgewählt; Auswahl ist die fachliche Entscheidung (F1/F7), die Messung begrenzt den Raum nur und dokumentiert, welche Vocabulary-Prüfungen tragfähig sind. Details und Prüftabelle: `docs/README_technical.md`.
@@ -106,7 +106,11 @@ Ziel war eine einzige, evidenzbasierte Beschreibung aller ORBIS-Katalogbindungen
 | `ORBIS.fall_aufenthalt.movementtype` | 12511 | `dbuid` | `dbuid` | 19.097.135 Zeilen / 4 Codes, 100 % `dbuid`, 0 % `lid`, 0 % `cc`; `dbuid`-Übereinstimmung in genau **einem** Katalog; `movementtypebegin`/`movementtypeend` treffen keinen Schlüssel; **durch den Projektnutzer bestätigt am 18.12.2026** | `verified` | kein Zielkonzept vorhanden; beide dokumentierten Kandidaten behalten `target_concept_id: null` (Roadmap F1) |
 | `ORBIS.fall_aufenthalt.staytypeid` | 85656 (Kandidat) | `lid` | `null` | 19.097.135 Zeilen / 6 Codes, 100 % `lid`; `medicalcasestate` trifft als `dbuid` auf genau Katalog 85656 (6 von 6 Codes, zeilengenau 1:1 über 19.097.135 Zeilen); 85656 ist bereits der Katalog von `fall_status.fallstatus` | **`pending`** – technisch validiert, Bestätigung der Quellenverantwortung steht aus | nicht anwendbar, kein Zielkonzept konfiguriert |
 
-`movementtype` ist damit der zweite feldbestätigte Katalogzugang: Der Resolver läuft jetzt bis `orbis.v_catalog_lang`, löst `157114` auf genau einen Katalogeintrag und stoppt an der Registry mit `reviewed_local_mapping_not_found`; vorher endete er früher mit `catalog_field_binding_pending_review`. Es wird kein Konzept gesetzt: Der Freigabe-Adapter bleibt `activatable=false`, nur dass statt `visit_detail_concept_id:catalog_binding_not_verified` nun `visit_detail_concept_id:local_mapping_missing` meldet wird – fünf Blockierer sind vier, und alle vier verlangen eine klinische Freigabeperson. An den Kandidaten ohne Ziel, am einzigen Mapping-Datensatz (Kandidat 32817, `pending`, ohne `reviewed_by`/`reviewed_at`) und an `vocabulary_version: UNVERIFIED` wurde nichts geändert; es wurde auch keine Prüferidentität erfunden. `staytypeid` bleibt absichtlich `pending`; die Klassifizierung steht jetzt maschinenlesbar in `evidence.binding_status_classification` (`technical_validation: technically_validated`, `source_owner_confirmation: pending`), inklusive der Regel, dass Schlüsselevidenz nie als Bestätigung zählt. `run_orbis_catalog_discovery.py` meldet beide bestätigten Felder weiterhin als `pending_review`, weil es nur eine In-Database-Deklaration als Beweis akzeptiert; die beiden Ansichten sind bewusst verschieden.
+`movementtype` ist damit der zweite feldbestätigte Katalogzugang: Der Resolver läuft jetzt bis `orbis.v_catalog_lang`, löst `157114` auf genau einen Katalogeintrag und stoppt an der Registry mit `reviewed_local_mapping_not_found`; vorher endete er früher mit `catalog_field_binding_pending_review`. Es wird kein Konzept gesetzt: Der Freigabe-Adapter bleibt `activatable=false`, nur dass statt `visit_detail_concept_id:catalog_binding_not_verified` nun `visit_detail_concept_id:local_mapping_missing` meldet wird – fünf Blockierer sind vier, und alle vier verlangen eine klinische Freigabeperson. *(Stand 21.12.2026:
+Der Resolver endet jetzt nicht mehr mit `reviewed_local_mapping_not_found`, sondern meldet
+`local_mapping_pending_review` — er erreicht die Registry, findet den Kandidateneintrag und meldet ihn
+als unvollständig freigegeben. Gemessen mit `--mapping-shadow --row-limit 5`: pro Feld
+`movementtype: pending_review 5`, `staytypeid: pending_review 5`, `mapped 0`, keine Konzepte gesetzt.)* An den Kandidaten ohne Ziel, am einzigen Mapping-Datensatz (Kandidat 32817, `pending`, ohne `reviewed_by`/`reviewed_at`) und an `vocabulary_version: UNVERIFIED` wurde nichts geändert; es wurde auch keine Prüferidentität erfunden. `staytypeid` bleibt absichtlich `pending`; die Klassifizierung steht jetzt maschinenlesbar in `evidence.binding_status_classification` (`technical_validation: technically_validated`, `source_owner_confirmation: pending`), inklusive der Regel, dass Schlüsselevidenz nie als Bestätigung zählt. `run_orbis_catalog_discovery.py` meldet beide bestätigten Felder weiterhin als `pending_review`, weil es nur eine In-Database-Deklaration als Beweis akzeptiert; die beiden Ansichten sind bewusst verschieden.
 
 Neu an der Engine-Oberfläche ist ausschließlich Berichtsbetrieb: `compare_visit_mapping_shadow` gibt zusätzlich `status_counts` mit den fünf `MappingStatus`-Kategorien zurück (bestehende Schlüssel unverändert), und `run_visit_occurrence_postgres_etl.py --mapping-shadow` führt denselben Vergleich read-only gegen die echten Schemas – ausgeschlossen zusammen mit `--execute`, `--authorize-single-visit-load` und `--visit-id`. Messungen nach der Konsolidierung, nur Aggregate: VISIT_OCCURRENCE mit `--mapping-shadow --row-limit 50` ergibt `mapped 0`, `unmapped 0`, `ambiguous 0`, `invalid 0`, `pending_review 50` (`local_mapping_pending_review` 50), `binding_status: verified`, `applied_to_transformation: false`, Exit 0. VISIT_DETAIL mit `--mapping-shadow --row-limit 20` ergibt pro Feld `movementtype: unmapped 20` (`reviewed_local_mapping_not_found`) und `staytypeid: pending_review 20` (`catalog_field_binding_pending_review`), aktuelle Konzepte `detail_null_type_null: 20`, `mapped_target_differs_from_current: 0`, `pipeline_load_ready: 0`, `pipeline_pending: 20`, Exit 0. Vocabulary read-only gemessen: `Visit 20211216`, `Type Concept 20260202`, `Gender` Version `NULL`; die fünf benötigten Konzepte existieren als Standardkonzepte in den erwarteten Domains (`run_vocabulary_validation.py`: `checked=5 found=5 missing=0 valid=5`), und `validate_visit_target_concepts` meldet für alle drei VISIT-Zielkonzepte `vocabulary_version_mismatch`, weil die Konfiguration bewusst `UNVERIFIED` hält.
 
@@ -168,6 +172,249 @@ selbst enthält die leere Signatursektion, die abgelehnten Alternativen und die 
 Teststand: 309 bestandene Tests (11 übersprungene Opt-in-PostgreSQL-Tests).
 
 
+## Mapping-Modus für VISIT_DETAIL (Stand 21.12.2026)
+
+Der gemeinsame Mapping-Engine-Lauf ist jetzt an die aktive VISIT_DETAIL-Pipeline angeschlossen, ohne
+die Freigabelogik zu verändern. `run_visit_detail_postgres_etl.py` erhält `--mapping-mode` mit den
+Werten `shadow` (Standard) und `approved`. `shadow` ist das bisherige Verhalten: Der Resolver
+berichtet nur, in die Transformation wird nichts aufgelöst. `approved` löst das Concept-Paar
+automatisch auf, und zwar ausschließlich über `shared/visit_detail_mapping.resolve_approved_visit_detail_concepts`:
+Concept-IDs, Prüferidentität, Prüfdatum und Provenienz werden allein aus den `LocalMappingRegistry`-Einträgen
+gelesen, jedes Zielconcept gegen das installierte Vocabulary geprüft (Domain, `standard_concept = 'S'`,
+`invalid_reason`, Gültigkeitsdaten, installierte Vocabulary-Version) und erst dann als
+`ApprovedVisitDetailConcepts` an das bestehende Gate übergeben. Der Loader bleibt die einzige Stelle,
+die Konzepte schreibt; der Adapter ist ein Umwandler, keine Abkürzung.
+
+Zwei Quellen für dieselbe Freigabe schließt der Runner aus: `--mapping-mode approved` ist mit
+`--mapping-shadow` und mit jedem `--approved-*`-Flag unvereinbar (Exit 2). Die fünf manuellen Flags
+bleiben als getrennter Pfad unverändert und gelten in `shadow`-Modus genau wie vorher. Sämtliche
+bestehenden Schreib-Guards sind unangetastet: Aggregatläufe schreiben weiterhin nicht, und
+`run_visit_detail_single_load` verlangt weiterhin `--execute`,
+`--authorize-single-visit-detail-load`, genau ein `--visit-detail-id` und `--row-limit 1`.
+
+Verifiziert am 21.12.2026, read-only gegen die echten Schemas:
+`--mapping-mode approved --row-limit 5` endet mit Exit 1 und meldet die vier bekannten Blockierer
+(`visit_detail_concept_id:local_mapping_missing`, `visit_detail_type_concept_id:mapping_not_approved`,
+`visit_detail_type_concept_id:reviewer_identity_missing`,
+`visit_detail_type_concept_id:vocabulary_version_unverified`). Die Blockade entsteht allein aus der
+Konfiguration, vor dem ersten Zeilenlesen. `--mapping-shadow --row-limit 5` meldet unverändert
+`applied_to_transformation=False`, `approval_gate_bypassed=False`, `approval_activatable=False`.
+`run_single_patient_end_to_end.py --candidate-scan-limit 5 --care-site-rule station_then_department`
+meldet 9/9 Stufen `ok`, `writes=0`, Exit 0: Elternbesuch und Care-Site-Referenz bleiben gültig
+(`references_checked=3 references_present=3`, `unit_referenced=1`), die Detailstufe bleibt
+`pending_details=1 approval_pending`.
+
+Mechanik und Freigabe sind damit getrennt nachgewiesen. Ein einmalig im Speicher signiertes Pair
+(erfundene Kennung, niemals in eine Repository-Datei geschrieben) löst 9201 und 32817 gegen das
+installierte Vocabulary mit 0 Blockierern auf; seit 21.12.2026 ist genau das kein Ad-hoc-Nachweis
+mehr, sondern ein dauerhafter Test: `tests/test_visit_detail_mapping.py::SignedShippedConfigurationTests`
+unterschreibt die Auslieferungsdatei ausschließlich im Speicher und prüft, dass dann 9201 / 32817 mit
+null Blockierern aufgelöst werden — und dass dieselbe Datei auf der Platte weiterhin `pending` und
+unsigniert ist. Teststand zu diesem Schritt: 334 bestandene Tests (11 übersprungene
+Opt-in-PostgreSQL-Tests).
+
+## Mapping-Einträge für das VISIT_DETAIL-Paar (Stand 21.12.2026, zweiter Schritt)
+
+Die Projektverantwortlichen haben die Implementierung der Mapping-Konfiguration ausdrücklich
+freigegeben. Umgesetzt ist damit das Aufnehmen der beiden bestätigten Kandidaten in die
+Engine-gelesenen Schlüssel von `mappings/visit_detail_mapping.json` — nicht die Fachfreigabe:
+
+- `target_concepts` enthält zusätzlich 9201 (Inpatient Visit, Domain Visit, `standard_concept = S`).
+- `mappings` enthält zusätzlich `ORBIS.fall_aufenthalt.movementtype` / `157114` /
+  `source_catalog_id 12511` → `target_concept_id 9201` mit `approval_status: pending`.
+- `pending_target_candidates` verliert die movementtype-Zeile: diese Form ist für Quellcodes ohne
+  Ziel reserviert, und 157114 hat jetzt einen Registry-Eintrag mit Ziel. `staytypeid 11` bleibt
+  unverändert mit `target_concept_id: null`.
+- Beide Mapping-Einträge tragen die read-only Messwerte vom 21.12.2026 als
+  `installed_vocabulary_version_measured` (`Visit 20211216`, `Type Concept 20260202`).
+
+Nicht geändert, obwohl es die Engine näher an die Freigabe gebracht hätte: `approval_status` bleibt
+auf beiden Einträgen `pending`, `reviewed_by` und `reviewed_at` sind auf beiden **überhaupt nicht
+vorhanden**, und `vocabulary_version` bleibt auf beiden Einträgen und beiden Zielkonzepten
+`UNVERIFIED`. Die Zusage der Projektverantwortlichen ist eine Beauftragung zur Aufnahme der
+Kandidaten, keine klinische Freigabe, und nichts im Repository darf sie in eine solche umwandeln;
+`approved_mappings` ist weiterhin 0. Das Versionspinnen ist maskinenprüfend als Prüferhandlung
+festgelegt (`tests/test_catalog_binding_consolidation.py` verlangt `UNVERIFIED` für jedes
+Zielkonzept).
+
+Messbare Wirkung, read-only gegen die echten Schemas: Der Resolver endet bei `movementtype` nicht
+mehr mit `reviewed_local_mapping_not_found` (Status `unmapped`), sondern erreicht die Registry und
+meldet `local_mapping_pending_review` (Status `pending_review`) — `--mapping-shadow --row-limit 5`:
+`mapped 0`, `pending_review 5`, `reasons movementtype:local_mapping_pending_review 5`,
+`staytypeid:catalog_field_binding_pending_review 5`, aktuelle Konzepte `detail_null_type_null: 5`,
+`mapped_target_differs_from_current 0`, `pipeline_load_ready 0`, `pipeline_pending 5`,
+`pending_target_candidates.configured_entries 1`, `target_concept_id_configured false`,
+`applied_to_transformation false`, `approval_gate_bypassed false`, Exit 0. Der Aggregat-Trockenlauf
+mit `--row-limit 5 --care-site-rule station_then_department` meldet unverändert 0 ladebereit / 5
+wartend, Exit 0; der Einzelketten-Test bleibt bei 9/9 Stufen `ok`, `writes=0` und
+`references_present=3`.
+
+Der Adapter war dadurch von vier auf sechs Blockierer gewachsen — beide Rollen gleichartig blockiert,
+je dreimal `mapping_not_approved`, `reviewer_identity_missing` und `vocabulary_version_unverified`.
+Keiner der sechs war noch fehlende Konfiguration; alle waren Unterschriftenaktionen. Nachgewiesen ist
+die Auflösung dauerhaft durch `SignedShippedConfigurationTests` (im Speicher signiert → 9201 / 32817,
+0 Blockierer; Platte bleibt `pending`) sowie durch
+`test_missing_signature_still_blocks_the_signed_shape` und
+`test_unpinned_versions_still_block_resolution`.
+
+## Versionspinnen für das VISIT_DETAIL-Paar (Stand 21.12.2026, dritter Schritt)
+
+Die Projektverantwortlichen haben das Pinnen der beiden gemessenen Vocabulary-Versionen ausdrücklich
+angeordnet. Umsetzung in `mappings/visit_detail_mapping.json`: `vocabulary_version` ist jetzt auf beiden
+Mapping-Einträgen **und** beiden Zielkonzepten gepinnt — 9201 und sein Eintrag auf `Visit 20211216`,
+32817 und sein Eintrag auf `Type Concept 20260202`. Jeder der vier Werte trägt `version_pinned_on`
+(2026-12-21) und ein `version_pinning_basis`, das ausdrücklich sagt, dass das Pin kein fachliches
+Freigabevorgang ist. Gepinnt ist damit exakt die installierte Version, die am selben Tag read-only
+gemessen wurde — `build_approved_visit_detail_concepts` verlangt später wörtliche Gleichheit mit der
+installierten Version, kann also nicht unbemerkt davon abweichen.
+
+Ausdrücklich **nicht** gepinnt: `pending_target_candidates` (staytypeid 11 hat kein Ziel, also keine
+Version) und `mappings/visit_occurrence_mapping.json` mit allen drei Konzepten und beiden Einträgen —
+die VISIT_OCCURRENCE-Seite bleibt vollständig `UNVERIFIED`. Der bisherige Invariantentest
+`test_vocabulary_versions_stay_unverified_in_every_pipeline` wurde deshalb ersetzt durch
+`test_visit_occurrence_versions_stay_unverified_while_detail_is_pinned` (prüft beide Seiten getrennt)
+und `test_pinned_detail_versions_are_not_mistaken_for_approval` (prüft: gepinnt, aber `pending`, ohne
+`reviewed_by`/`reviewed_at`, mit `version_pinning_basis` gegen Fehldeutung). Das ist eine bewusste
+Änderung einer maschinenprüfenden Invariante auf Anweisung der Projektverantwortlichen, keine
+Reparatur.
+
+Read-only nachgemessen, alle Aggregat: `--mapping-shadow --row-limit 5` ist **unverändert**
+(`applied_to_transformation false`, `approval_gate_bypassed false`, `mapped 0`,
+`load_ready 0` / `pending 5`, Gründe `movementtype:local_mapping_pending_review 5` und
+`staytypeid:catalog_field_binding_pending_review 5`, `pending_target_candidates.configured_entries 1`,
+Exit 0) — das Pin wirkt ausschließlich auf die Adapterliste, nicht auf die Pipeline. Der Adapter ist
+von sechs auf **vier** Blockierer gefallen: je Rolle `mapping_not_approved` und
+`reviewer_identity_missing`; `vocabulary_version_unverified` ist auf beiden Rollen weg.
+`--mapping-mode approved --row-limit 5` verweigert genau diese vier mit Exit 1. Der Einzelketten-Test
+meldet `blockers=4`, `activatable=False`, 9/9 Stufen `ok`, `writes=0`, Exit 0;
+`run_all_postgres_etl.py --row-limit 5` meldet 3/3 `ok`, `writes=0`, Exit 0.
+
+Was eine Freigabe jetzt noch braucht, ist ausschließlich die Signatur: `approval_status: approved`
+plus `reviewed_by` plus `reviewed_at` auf beiden Einträgen, von einer benannten Prüferperson, die
+zuvor `docs/visit_detail_concept_approval_record.md` unterschreibt. Am Pin ist sie nicht mehr
+gehindert — das ist der einzige Grund, warum das Pinnen sinnvoll war, und es bleibt als
+Projektnutzer-Anweisung protokolliert, damit niemand es als Freigabe lesen kann. Teststand: 340
+bestandene Tests (11 übersprungene Opt-in-PostgreSQL-Tests).
+
+## Freigabe-Entscheidung für das VISIT_DETAIL-Paar (Stand 21.12.2026, vierter Schritt)
+
+Die Freigabe ist jetzt gefallen und ausschließlich dokumentiert: `docs/visit_detail_concept_approval_record.md`
+ist mit **Entscheidung A** unterschrieben (`decided_by: Egor Porotikov`, `decided_at: 2026-12-21`,
+Signaturblock §9). Entscheidung A ist genau die Annahme des vorgeschlagenen Paares 9201
+(`visit_detail_concept_id`) und 32817 (`visit_detail_type_concept_id`). Die Prüferperson hat die
+fachliche Einschränkung ausdrücklich bestätigt: 9201 ist ein **allgemeines** stationäres Konzept, die
+eigentliche Station wird über `CARE_SITE` abgebildet, und aus einem Einheiten- oder Department-Namen
+darf weder ICU noch Isolation (32760 / 32037 / 8971 / 581384) abgeleitet werden — dafür braucht es eine
+neue Entscheidung. Der Freigabe-Umfang ist ausdrücklich „normale stationäre Aufenthaltsintervalle“,
+das ist exakt der vorhandene Pipeline-Filter (`movementtype = 157114` **und** `staytypeid = 11` in
+`validation/visit_detail_validation.py`); die Freigabe hat den Umfang also nicht erweitert.
+
+Umgesetzt ist das in den beiden Engine-gelesenen Einträgen von `mappings/visit_detail_mapping.json`:
+`approval_status: approved`, `reviewed_by: "Egor Porotikov"`, `reviewed_at: "2026-12-21"` — ergänzt um
+`reviewed_as`, `decision_reference`, `approved_scope` und `approved_limitation`, damit der Umfang an der
+Entscheidung selbst hängt und nicht an einer mündlichen Notiz. `approved_mappings` ist damit 2.
+Der Kandidat `staytypeid` bleibt bewusst `pending` mit `target_concept_id: null`: Entscheidung A hat das
+Concept-Paar für diesen Umfang freigegeben, **nicht** die Katalogbindung `staytypeid` → 85656 (dieser
+Katalog ist bereits an `fall_status.fallstatus` gebunden), und `shared/vocabulary/visit_detail_contract.py`
+lehnt ein Ziel auf einem `pending`-Kandidaten ohnehin ab. Der Adapter meldet damit `activatable: true`
+und eine **leere** Blockiererliste.
+
+Read-only nachgemessen, alle Aggregat, gegen die echten Schemas: `--mapping-mode approved --row-limit 5`
+löst das Paar automatisch aus der Registry auf (`resolved_from=local_mapping_registry`,
+`approved_by=Egor Porotikov`, `approved_at=2026-12-21`, 9201 / 32817, Vocabulary-Versionen
+`Visit 20211216` / `Type Concept 20260202`), meldet `applied_to_transformation=True`,
+`approval_gate_bypassed=False`, `load_ready=5`, `pending_validation=0` und in allen Qualitätsmaßen 0,
+Exit 0 — ohne Schreibpfad. Derselbe Lauf mit `--mapping-shadow` bleibt unverändert ablehnend gegenüber
+dem Anwenden: `applied_to_transformation=False`, `approval_gate_bypassed=False`, Zielzustand
+`detail_null_type_null=5`, bei jetzt `activatable=True` und `blockers=[]`. Der Einzelketten-Test mit
+`--mapping-mode approved` meldet 9/9 Stufen `ok` (Exit 0): Detail `valid_details=1 pending_details=0
+approval_supplied`, `dry_run=True`, Referenzen `references_checked=3 references_present=3`,
+`shadow_mapped=1`, als Grund bleibt `ORBIS.fall_aufenthalt.staytypeid:catalog_field_binding_pending_review`,
+`writes=0`. `run_all_postgres_etl.py --row-limit 5` (ohne `--mapping-mode`, also `shadow`) meldet
+weiterhin `load_ready=0 pending=5 approval_pending` und `writes=0` — die Signatur schaltet also keine
+Aggregat-Beladung scharf, Konzepte fließen nur, wenn ein Runner ausdrücklich `approved` verlangt.
+Zielzeilenzahlen nach allen Läufen: `visit_detail` 0, `visit_occurrence` 1, `care_site` 9.838,
+Transaktion `read_only = on`. Die Person-Stufe liegt bei 1.640.270 Zeilen und damit über der Notiz vom
+18.12.2026 (1.640.060); diese Differenz entsteht nicht durch diese Läufe und wurde nicht aufgeklärt.
+
+Mechanik: `tests/test_visit_detail_mapping.py::SignedShippedConfigurationTests` heißt jetzt
+`ShippedSignedConfigurationTests` und proof das Gegenteil von vorher — die Auslieferungsdatei ist
+unterzeichnet, und erst das **Entfernen** der Signatur im Speicher bringt die vier Blockierer
+(`mapping_not_approved`, `reviewer_identity_missing`, je Rolle) zurück. Dabei unterscheidet der Adapter
+weiterhin genau: ein auf `pending` zurückgesetzter Eintrag, der seine Prüferfelder behält, meldet nur
+`mapping_not_approved`. Teststand: 347 bestandene Tests (11 übersprungene Opt-in-PostgreSQL-Tests).
+
+Offen bleibt nach der Freigabe dreierlei: die Katalogbindung `staytypeid` (Fachfrage, oben), der Umgang
+mit `ende`-Sentinel-Werten in ferner Zukunft (2 von 1.387 Stichprobenzeilen; `ende` null lehnt der
+Loader bereits ab), und die kontrollierte Einzelbeladung selbst — sie ist weiterhin nicht ausgeführt,
+`dev_omop.visit_detail` ist leer.
+
+
+## VISIT_OCCURRENCE an die Mapping Engine anschließen (Stand 21.12.2026, fünfter Schritt)
+
+Freigabe des Reviewers Egor Porotikov vom 21.12.2026, dokumentiert in
+`docs/visit_occurrence_concept_approval_record.md` (`VO-APPR-2026-12-21`): Katalog 85656 lid **11 ->
+9201 Inpatient Visit**, lid **1 -> 9202 Outpatient Visit**, `visit_type_concept_id` -> **32817 EHR**.
+Der Signatureintrag des Dossiers ist als **elektronischer Nachweis dieser Anweisung** eingetragen
+(keine simulierte Unterschrift) und spiegelt die Registry-Einträge mit `reviewed_by` /
+`reviewed_at`.
+
+Umsetzung: die Herleitung läuft über `shared/visit_occurrence_mapping.py`
+(`describe_visit_adapter_blockers`, `registry_visit_approval_metadata`,
+`build_approved_visit_concept_rules`, `resolve_approved_visit_concept_rules`,
+`ResolvedVisitConceptMapping.as_report`). Reviewer, Datum und Provenance kommen **nur** aus
+`LocalMappingRegistry`-Einträgen; jedes Zielkonzept wird gegen die installierte Vokabular-Tabelle
+geprüft (Standard, Domain, Gültigkeit, exakt die gepinnte Vocabulary-Version).
+`transform/visit_occurrence_transform.py` enthält keine Concept-ID mehr: die Konstanten
+`INPATIENT_VISIT_CONCEPT_ID`, `OUTPATIENT_VISIT_CONCEPT_ID`, `VISIT_TYPE_CONCEPT_ID`,
+`INPATIENT_STATUS_ID` und `OUTPATIENT_STATUS_ID` sind entfernt. Stattdessen wird ein
+`ApprovedVisitConceptRules`-Objekt injiziert; ohne es bleiben beide Concept-Spalten null und der
+Validator meldet `concept_rules_missing`. Die geprüfte Priorität „11 vor 1" steht jetzt in
+`concept_roles.visit_concept_id.precedence` im Configuration File, nicht im Code.
+
+Weil VISIT_DETAIL seine Elternbesuche selbst konstruiert, löst `run_visit_detail_postgres_etl.py`
+die VISIT-Regeln jetzt bei jedem Lauf aus der Registry auf und gibt sie als `visit_rules` weiter;
+fehlt die Freigabe, bricht das Detail-Programm mit Exit 1 ab, statt Eltern ohne Concept fortzusetzen.
+Dasselbe gilt für `run_single_patient_end_to_end.py` (Stage `visit_occurrence` / `visit_detail`
+blocken sichtbar) und für `run_all_postgres_etl.py` (Stage-Report nennt
+`concepts_from=local_mapping_registry approved_by=... approved_at=...`).
+Der CSV-Runner `run_visit_occurrence_csv_etl.py` hat keine Datenbank; er löst offline auf und meldet
+`vocabulary_verified=False` ausdrücklich.
+
+Gelesen (read-only, 21.12.2026): Katalog 85656 hat **9** Einträge in Sprache `de`
+(0 neut, 1 amb, 9 not, 10 vor, 11 stat, 12 nach, 13 teil, 20 verl, 25 bgl); die beiden freigegebenen
+Lables passen zur Zuordnung (`stat` = stationär, `amb` = ambulant). Concepts: 9201 und 9202 in
+Vokabular `Visit`, 32817 in `Type Concept`, alle Standard `S`, ohne `invalid_reason`; installierte
+Versionen `Visit 20211216` und `Type Concept 20260202`; `run_vocabulary_validation.py` Exit 0.
+Aggregat zur Klassifikation (read-only, 21.12.2026, volle Population): 1.675.821 abgeschlossene Fälle
+(`falltyp = 2`), davon 1.613.080 (96,26 %) über lid 11 stationär, 201 (0,012 %) über lid 1 ambulant
+und **62.538 (3,73 %) ohne einen der beiden freigegebenen Codes** — diese bleiben
+`pending_classification` und werden nie geladen. Auf Zeilenebene: 5.512.244 `fall_status`-Zeilen,
+davon 1.712.571 mit lid 11, 3.194.766 mit lid 1, 604.907 mit anderem oder ohne Code. Die nicht
+freigegebenen Codes im Quellbestand: 10 `vor` (373.053 Zeilen / 132.861 Fälle), 12 `nach`
+(126.094 / 121.526), 13 `teil` (63.519 / 62.544), 20 `verl` (42.241 / 0 abgeschlossene Fälle);
+0 `neut`, 9 `not` und 25 `bgl` kommen im Quellbestand nie vor. Ein früherer 100.000-Fall-Stichproben-
+Lauf (93.585 / 15 / 6.400) bleibt dokumentiert, wird aber von der Vollzählmessung ersetzt.
+
+A/B-Vergleich auf identischem Datenframe (92 abgeschlossene Fälle / 89 Personen, read-only):
+alt (Hartcodierung) und neu (Registry) liefern **deckelgleich** 92 Kandidaten, 60 `included`,
+32 `pending_classification`, 30x 9201, 30x 9202, 32x null, 92x 32817. Verifikationsläufe:
+`run_visit_occurrence_postgres_etl.py --row-limit 100` -> 100 gültige Besuche
+(`mapping_mode=approved, concepts_applied=True`); `--mapping-shadow --row-limit 100` ->
+`comparison_baseline=approved_registry_rules`, matching=100, differing=0, unresolved=0,
+`approval_adapter activatable=true blockers=[]`; `--mapping-mode shadow --row-limit 100` ->
+0 gültige Besuche, 100x `pending_classification` mit `concept_rules_missing`.
+`run_all_postgres_etl.py --row-limit 100` -> 3/3 Stages ok, writes=0;
+`run_single_patient_end_to_end.py --candidate-scan-limit 5 --mapping-mode approved` -> 9/9 Stages ok,
+`concept_mapping: visit_mapping_records=3 visit_mapping_pending=0 concepts_checked=3
+concepts_unusable=0`. Zielzähler unverändert (person 1.640.270, visit_occurrence 1, visit_detail 1,
+care_site 9.838) — es wurde nichts geschrieben. Offliner-Guard gegen unzulässige Concepts: synthetische
+Fälle mit den Codes 0, 9, 10, 12, 13, 20, 25 sowie 99, 43897 und -1 laufen bei aufgelöster Freigabe
+alle als `pending_classification` (Grund `no approved inpatient or outpatient classification status`),
+im gesamten Lauf erscheinen als Concepts exakt `{9201, 9202}`; ohne Freigabe erscheinen gar keine.
+**VISIT_OCCURRENCE ist damit für den freigegebenen Mapping-Umfang technisch abgeschlossen**
+(Dossier §9); ein Load wurde für dieses Mapping nie ausgeführt und bleibt an die Guards gebunden.
+
 ## CARE_SITE (Orga-Einheiten)
 
 Für CARE_SITE existiert noch keine Pipeline; in PERSON, VISIT_OCCURRENCE und VISIT_DETAIL ist `care_site_id` derzeit durchgehend null.
@@ -180,29 +427,433 @@ Ergänzung 18.12.2026 (CARE_SITE-Werkzeuge): Mit `run_care_site_reconciliation.p
 
 Die Organisationsreferenz in VISIT_DETAIL ist zugeschaltet, aber standardmäßig aus: `--care-site-rule` akzeptiert `none` (Standard), `station`, `department` oder `station_then_department`; unbekannte Werte werden abgewiesen. Der Extraktor führt `oebeneid_station` und `oebeneid_department` mit, nicht auflösbare oder negative Einheiten bleiben null, und der Loader lehnt eine `care_site_id` ab, die in der Ziel-CARE_SITE fehlt. Der Read-only-Lauf mit `--care-site-rule station_then_department --row-limit 50` hat 50 von 50 Zeilen einer Station zugeordnet, 0 unbrauchbare Einheiten, und das Load-Gate blieb zu (0 ladebereit, 50 wartend). VISIT_OCCURRENCE schreibt weiterhin null als `care_site_id`, weil die Regel für die Auswahl einer Einheit pro Fall offen ist (F4a). Teststand: 299 bestandene Tests.
 
+## CARE_SITE zentralisiert, Identitäts- vs. Concept-Mapping (Stand 21.12.2026, sechster Schritt)
+
+Vor jeder Änderung wurde geprüft, ob überhaupt etwas fehlt: `dev_omop.care_site` ist bereits gefüllt
+und die Reconciliation sauber. Ein Loader oder ein Concept-Eintrag wäre unnötige Arbeit gewesen;
+beides wurde bewusst nicht ergänzt (`tests/test_care_site_mapping.py` erzwingt, dass `load/` keinen
+CARE_SITE-Loader bekommt).
+
+Zentralisierung: `mappings/care_site_mapping.json` ist jetzt die maßgebliche Konfiguration
+(`identity_mapping` mit `care_site_id <- orgaebene.oebeneid`, `care_site_name <- oebenename`,
+`care_site_source_value <- oebenekurz` als **Identitätsmapping**, Evidenzklasse
+`verified_by_read_only_measurement`, `confirmed_by_source_owner` und `reviewed_by` null).
+`shared/vocabulary/care_site_contract.py` validiert die Datei und `shared/care_site_mapping.py` löst
+sie read-only auf (Registry, `ConceptLookup`, `VocabularyRepository` werden benutzt; angewendet wird
+nichts). Die Level-Regeln für `care_site_id` (`none` / `station` / `department` /
+`station_then_department`, Default damals `none` — durch CS-D2 ersetzt, siehe siebter Schritt) kommen jetzt aus dieser Datei statt aus
+`transform/visit_detail_transform.py`; ein Drift-Guard vergleicht sie mit den Modul-Konstanten.
+A/B: alte gegen neue Auflösung über 2.000 reale Read-only-Paare (inkl. 22/107 Nullen und negativer
+Platzhalter) und 10 Randfälle, alle vier Regeln -> **0 Unterschiede**, inklusive des kompletten
+19-Spalten-VISIT_DETAIL-Outputs.
+
+Unterscheidung, warum kein Concept gesetzt wird: das `Place of Service`-Vocabulary ist in
+`dev_omop` **nicht installiert** (`get_vocabulary_version("Place of Service")` -> null, 0 Concepts).
+`ORBIS.orgaebene.orgatype` (20 verschiedene Werte) wird zwar von Katalog **44133** vollständig
+abgedeckt (20/20 als `dbuid` und als `lid`, Sprache `de`), aber alle 20 Einträge haben `shorttext`
+**NULL** und synthetische `ORGATYPE_<n>`-Lids — es gibt keine lesbare Semantik. Die Bindung bleibt
+deshalb `pending` mit `mapping_code_field: null`; technische Schlüsselabdeckung ist nie eine
+Bestätigung. Im Besuchskontext treten nur vier Orga-Typen auf: 44155 (206 Einheiten), 44147 (128),
+44152 (84), 44161 (64).
+
+Datenqualität (read-only, nur Aggregate, 21.12.2026): `run_care_site_reconciliation.py
+--levels department,station --max-units 0` -> 482 geprüfte Einheiten, **478 aligniert**, 0 fehlen,
+0 Namens-/Quellwertkonflikte, 4 negative Platzhalter fehlen im Ziel (erwartet), 0 Duplikate,
+0 verwaiste Zielzeilen, Exit 0. Zielbestand: 9.838 Zeilen, 9.838 verschiedene IDs, 0 negative IDs,
+0 Zeilen ohne `orgaebene`-Treffer. `fall_aufenthalt` (19.103.764 Zeilen): department 14.499.310 belegt
+davon 7.388.819 negativ (3 verschiedene IDs), station 7.969.436 davon 42.251 negativ (1 ID),
+bed 4.387.010, room 4.474.637, **0 Referenzen ins Leere**. Bett/Zimmer liegen außerhalb des
+abgeglichenen Umfangs, sind aber zu 100 % bereits in `care_site` vorhanden (4.887 bzw. 1.402
+Einheiten). Stationsnamen sind **nicht eindeutig**: 112 duplicate Namen (max. 952 Wiederholungen),
+118 duplicate Quellwerte (max. 954), 0 Nullen, 805 Namen mit `(INAKTIV)`. Concepts:
+`place_of_service_concept_id` in 0 von 9.838 Zeilen belegt; `location_id` überall null,
+`dev_omop.location` enthält 0 Zeilen, 0 hängende Referenzen. Unbekannte Organisationstypen: 0 — jeder
+Code liegt in Katalog 44133, aber 100 % der Einträge sind unbeschriftet.
+
+End-to-End read-only: `run_single_patient_end_to_end.py --candidate-scan-limit 5 --care-site-rule
+station_then_department --mapping-mode approved` -> 9/9 Stages ok, `care_site stage ok:
+unit_referenced=1 target_care_site_rows=1`, `care_site:6/6` Spalten, `writes=0`;
+`run_all_postgres_etl.py --row-limit 100` -> 3/3 Stages ok, `writes=0`. Es wurde keine CARE_SITE-Zeile
+geschrieben, umbenannt oder neu geladen. Teststand: **399 bestandene Tests** (21.12.2026,
+`python -m pytest tests`; 372 vor der CARE_SITE-Zentralisierung).
+
+## CARE_SITE-Entscheidungen CS-D1 und CS-D2 umgesetzt (Stand 21.12.2026, siebter Schritt)
+
+Der Projektpossessor hat zwei der sieben CARE_SITE-Fragen beantwortet; beide Antworten sind
+Protokolliert, aber **nicht unterschrieben** — `approval.status` bleibt `pending`, und die
+ETL-Implementierung hat keinen Prüfer-Namen, kein Prüfdatum und keine Freigabe geschrieben.
+
+**CS-D2 — `care_site_id` wird nach `station_then_department` gefüllt.** Implementiert als
+`care_site_level_rules.default_rule` in `mappings/care_site_mapping.json` (mit `decision`-Block: `CS-D2`,
+`decided_on: 2026-12-21`, `previous_default: none`, `signature: not signed`) und als
+`CARE_SITE_RULE_DEFAULT` in `transform/visit_detail_transform.py`; die drei Runner (`run_visit_detail_postgres_etl.py`,
+`run_all_postgres_etl.py`, `run_single_patient_end_to_end.py`) nutzen denselben Standard. Zwei Guards
+halten Konfiguration und Code zusammen: der Contract verwirft einen `default_rule`, den der
+protokollierte Beschluss nicht deckt, und der Transformer verwirft einen Default, der von der
+implementierten Konstante abweicht. Getrennt gemessen (read-only, 21.12.2026):
+
+| Umfang | Zeilen | aus Station | Department-Ausweich | `care_site_id` gefüllt | bleibt null | Zeilen mit negativer Einheit |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pipeline-Umfang (`movementtype = 157114 AND staytypeid = 11`) | 6.402.841 | 6.395.506 | 6.990 | **6.402.496 (99,9946 %)** | 345 | 0 |
+| außerhalb des Pipeline-Umfangs | 12.700.923 | 1.531.679 | 330.034 | 1.861.713 (14,66 %) | 10.839.210 | 7.388.819 |
+| ganze Tabelle | 19.103.764 | 7.927.185 | 337.024 | 8.264.209 (43,26 %) | 10.839.555 | 7.388.819 |
+
+Loader-Sicherheit der neuen Regel, gemessen gegen das installierte Ziel: die **157** verschiedenen
+Einheiten, die die Regel im Pipeline-Umfang benutzt, sind **alle 157 in `dev_omop.care_site` vorhanden**,
+0 fehlen, **0 Besuchszeilen** würde der Loader wegen fehlender Referenz ablehnen. Im Pipeline-Umfang
+trägt keine Zeile eine negative Einheit; die Platzhalter (CS-D3) betreffen nur den Bereich außerhalb des
+transformierten Umfangs. VISIT_OCCURRENCE behält `care_site_id` null: ein Fall umfasst mehrere
+Aufenthalte und die Fall-Extraktion führt keine einzelne Orga-Spalte, dort darf nichts geraten werden.
+
+**CS-D1 — `place_of_service_concept_id` erhält die CDM-Sentinel 0 („not mapped"), keine
+Place-of-Service-Terminologie.** Recorded as `column_defaults` in der Konfiguration; Concept 0 ist
+gemessen `No matching concept`, `vocabulary_id "None"`, `domain_id Metadata`, kein Standardkonzept,
+installierte Vocabulary-Version `v5.0 29-AUG-26`, in `target_concepts` mit `requires_standard: false`
+gepinnt. Der Contract erzwingt die Trennung von formaler Spaltenentscheidung und klinischem Mapping:
+`clinical_meaning: false` ist Pflicht, der Concept muss in `target_concepts` stehen (damit die
+Vocabulary-Prüfung ihn bestätigt), Reviewer-Schlüssel sind verboten, und **jeder andere Wert als 0 wird
+verworfen, solange `approval.status` pending ist** — ein echtes Concept kann also nicht als Default
+untergeschoben werden. `mappings` bleibt leer, die Orgatype-Bindung bleibt `pending`,
+`terminology_activatable` bleibt `false`, `concepts_applied` bleibt `false`. Das Berichtsfeld
+`open_decisions` weist CS-D1/CS-D2 jetzt getrennt als `decided_questions` aus; offen bleiben
+**CS-D3 … CS-D8** (CS-D8: die 9.838 installierten Zeilen behalten NULL, das gesetzte 0 ist ein
+autorisiertes Schreiben, kein Transformer-Wechsel).
+
+Verifikation read-only am 21.12.2026: `run_care_site_reconciliation.py --mapping-report` -> Exit 0,
+`clean=true`, `place_of_service_column_default = {concept_id: 0, decision_reference: CS-D1,
+clinical_meaning: false, confirmed_against_installed_vocabulary: true}`, 9 Blockierer (fachlich offen),
+`approval_gate_bypassed: false`. `run_single_patient_end_to_end.py --candidate-scan-limit 5
+--mapping-mode approved` **ohne** `--care-site-rule` -> 9/9 Stufen ok, `care_site stage ok:
+care_site_rule=station_then_department pipeline_fills_care_site_id=1 unit_referenced=1
+target_care_site_rows=1`, `writes=0`. `run_all_postgres_etl.py --row-limit 100` -> 3/3 Stufen ok,
+`care_site_from_station=100`, `care_site_rule_off=0`, `care_site_unit_absent=0`,
+`care_site_unit_unusable=0`, `writes=0`. `run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 50`
+-> `applied_to_transformation=False`, Exit 0. Es wurde keine CARE_SITE-Zeile geschrieben, umbenannt oder
+neu geladen. Teststand: **411 bestandene Tests** (21.12.2026, `python -m pytest tests`; 399 vor diesem
+Schritt) — `tests/test_care_site_mapping.py` prüft jetzt beide Beschlüsse, die Sentinel-Validierung
+gegen das installierte Vocabulary, die Verweigerung eines Nicht-0-Defaults bei pending und dass ein
+Level-Beschluss keine klinische Freigabe ist.
+
+## CS-D1 und CS-D2 formal documented (Stand 21.12.2026, achter Schritt)
+
+Der Reviewer **Egor Porotikov** hat am **21.12.2026** entschieden und die förmliche Aufnahme der beiden
+Beschlüsse veranlasst. Recorded sind sie als **elektronische Nachweise** dieser Entscheidungen — in
+`docs/care_site_mapping_approval_record.md` §8 (Signaturblock) und neu in `decision_register` von
+`mappings/care_site_mapping.json` (Version 1.2); eine Handschrift-Signatur wird nicht simuliert.
+
+* **CS-D1:** `place_of_service_concept_id` = **0** als nichtklinischer CDM-Platzhalter („not mapped").
+* **CS-D2:** `care_site_id`-Standardregel = **`station_then_department`**.
+* **Umfang der Bindung (ausdrücklich):** ausschließlich CS-D1 und CS-D2. Keine der 20
+  `orgatype`-Zuordnungen von Katalog 44133 ist damit freigegeben, die Katalogbindung bleibt `pending`,
+  `mappings` bleibt leer, `approval.status` bleibt `pending` mit `reviewer: null`, und kein anderer
+  Approval-Status im Repository wurde geändert. `terminology_activatable` bleibt `false`,
+  `concepts_applied` bleibt `false`, `orgatype_concept_mappings_approved` bleibt `0`.
+
+Der Contract hält die beiden Ebenen jetzt noch stärker getrennt: ein Beschluss-Datensatz
+(`care_site_level_rules.decision`, `column_defaults[*]`) braucht `decision_scope` **und**
+`scope_limitation`, darf `reviewed_by`/`reviewed_at` nur als Paar tragen und darf weder
+`approval_status` noch ein `concept_id` enthalten (`_validate_decision_record` in
+`shared/vocabulary/care_site_contract.py`). Der Report zeigt beide Beschlüsse über `decision_register`
+mit `changes_approval_status: false`. Der neue Test
+`tests/test_care_site_mapping.py::test_the_two_recorded_decisions_grant_nothing_else` beweist, dass aus
+den zwei Signaturen nichts Weiteres folgt (Approval bleibt pending, `mappings` leer, Binding pending,
+0 Concepts).
+
+Zusätzlich sind **CS-D3 … CS-D8** jetzt einzeln dokumentiert (Dossier §6b) — je mit Bedeutung,
+Implementierungsstand, Evidenz, Optionen, technischer Empfehlung und Auswirkung auf den Abschluss. Neue
+read-only Messungen vom 21.12.2026 dafür: negative Platzhalter nach Ebene (department `-400`
+7.346.568 Zeilen / 5.275.928 Fälle, station `-101` 42.251 / 41.105, department `-300` 37.854,
+department `-100` 4.397; bed/room keine) mit **0 Zeilen im Pipeline-Umfang**; Gültigkeit/Namen der 157
+im Umfang benutzten Einheiten (1 abgelaufene Einheit / 11.599 Zeilen, 60 mit `(INAKTIV)` /
+**1.041.508 Zeilen = 16,27 %**); `ORBIS.adresse` (3.023.891 Zeilen) verknüpfbar über `adresse.oebeneid`
+(969 von 9.843 Einheiten mit aktueller Adresse; von den 157 Einheiten im Umfang haben 151 eine, 6 keine,
+**112 haben mehrere aktuelle Adresszeilen**, Adresstypen 1 und 99 dominieren ohne lesbare Labels);
+`orgaebene.organameid` in allen 9.843 Zeilen gefüllt mit 20 verschiedenen Werten (im Umfang nur 2) und
+`betriebsstellenid` in 165 Zeilen; Zielbestand `place_of_service_concept_id` NULL in 9.838, `= 0` in 0,
+andere Werte in 0; `dev_omop.location` 0 Zeilen. Empfehlungen im Dossier: CS-D3 null behalten,
+CS-D4 Referenz erlauben (sonst 16,27 % Geschichtsverlust), CS-D5 LOCATION nicht ins CARE_SITE-Projekt
+mischen, CS-D6 Abweichung akzeptieren, CS-D7 kein Loader, CS-D8 nur als autorisiertes Einzel-Schreiben
+außerhalb der Pipelines.
+
+Teststand: **416 bestandene Tests** (21.12.2026, `python -m pytest tests`; 411 vor diesem Schritt),
+`unittest discover` 416 OK. Keine Datenbank-Schreibvorgänge, keine Commits.
+
+## CARE_SITE für das Identitätsmapping abgeschlossen (Stand 21.12.2026, neunter Schritt)
+
+Der Reviewer **Egor Porotikov** hat am **21.12.2026** auch CS-D3 … CS-D8 entschieden. Damit sind alle
+acht CARE_SITE-Entscheidungen recorded (elektronische Nachweise, Dossier §8, `decision_register` in
+`mappings/care_site_mapping.json` v1.3) und **CARE_SITE gilt für das geprüfte Identitätsmapping als
+technisch abgeschlossen** (`closure.status = technically_closed_for_identity_mapping`, Dossier §10).
+
+* **CS-D3:** negative Platzhalter-IDs bleiben **NULL** und sind jetzt eine **eigene
+  Data-Quality-Ursache**: der Transformer labelt `negative_unit_placeholder` (ein nicht-ganzzahliger id
+  bleibt `unit_out_of_range`), der VISIT_DETAIL-Quality-Report meldet
+  `care_site_negative_unit_placeholder` und `care_site_unit_out_of_range` als eigene Metriken (vorher ein
+  gemeinsames `care_site_unit_unusable`).
+* **CS-D4:** historische und heute `(INAKTIV)` benannte Einheiten dürfen referenziert werden, **wenn die
+  Identität verifiziert ist**. Neu als `unit_reference_policy` recorded
+  (`allows_expired_units: true`, `allows_inactive_named_units: true`,
+  `requires_identity_verification: true` — Letzteres vom Contract nicht abschaltbar). Durchgesetzt wird
+  das vom Loader-FK-Guard und gemessen von der Reconciliation. Im Scope: 1 abgelaufene Einheit
+  (11.599 Zeilen), 60 `(INAKTIV)`-Einheiten (1.041.508 Zeilen), alle 157 Einheiten im Ziel vorhanden.
+* **CS-D5:** `location_id` bleibt **NULL**, LOCATION ist ein eigenes Projekt. Keine Extraktion hinzugefügt.
+* **CS-D6:** fehlende `organization_id` ist **dokumentierte Schemaabweichung**, `cdm_deviations` trägt
+  jetzt `status: accepted_known_deviation` mit `action: documented only; no DDL change and no
+  repopulation`. Keine DDL.
+* **CS-D7:** **kein CARE_SITE-Loader**; `run_care_site_reconciliation.py` bleibt Pflichtprüfung und steht
+  jetzt in `closure.required_checks`.
+* **CS-D8:** das UPDATE NULL → Concept 0 ist **nur vorbereitet** in `prepared_changes` (Statement,
+  Vorbedingungen, Verifikation, geplante 9.838 Zeilen gemessen) mit `execution_authorised: false`. Der
+  Contract verwirft einen Prepared-Change, der Ausführungsvollmacht behauptet; der neue Test
+  `test_no_care_site_write_path_exists_anywhere` beweist, dass keine Quelldatei `care_site` updatet.
+  **Nichts wurde ausgeführt.**
+
+Neue Tests: `test_closure_is_recorded_without_closing_the_terminology`,
+`test_cs_d4_policy_keeps_identity_verification_mandatory`,
+`test_cs_d8_change_is_prepared_but_never_authorized_here`,
+`test_no_care_site_write_path_exists_anywhere`; der bisherige
+`test_the_two_recorded_decisions_grant_nothing_else` heißt jetzt
+`test_the_recorded_decisions_grant_nothing_else` und prüft alle acht Beschlüsse (Reviewer + Datum +
+`changes_approval_status: false` + Umfangsbindung, trotzdem `approval.status` pending, `mappings` leer,
+Binding `pending`, 0 Concepts). Teststand: **420 bestandene Tests** (21.12.2026,
+`python -m pytest tests`; `unittest discover` 420 OK).
+
+**Ausdrücklich offen bleiben** die terminologische Klassifikation (alle 20 `orgatype`-Codes pending,
+`Place of Service` nicht installiert, Katalog 44133 ohne Labels), `place_of_service_source_value`,
+LOCATION (CS-D5) und die CS-D8-Ausführung. Der Abschluss des Identitätsmappings schließt nichts davon
+ein. Keine Datenbank-Writes, keine Bulk-Loads, keine bestehenden `care_site_id` geändert, keine Commits.
+
+## VISIT_OCCURRENCE `care_site_id` nach CS-D9 umgesetzt (Stand 21.12.2026, zehnter Schritt)
+
+Der Reviewer **Egor Porotikov** hat am **21.12.2026** zusätzlich entschieden, welche Orga-Einheit
+`dev_omop.visit_occurrence.care_site_id` füllt (Bestätigung an die ETL-Implementierung vom selben Tag,
+recorded als **CS-D9**, Dossier §6c und `decision_register`). Damit ist die frühere Position aus dem
+neunten Schritt — „VISIT_OCCURRENCE behält `care_site_id` null" — ausdrücklich überholt; CS-D2
+(`station_then_department`) bleibt für VISIT_DETAIL unverändert.
+
+* **Regel:** erste gültige Station des Krankenhausfalls. Alle Aufenthaltsabschnitte des Falls
+  (`ORBIS.fall_aufenthalt` verknüpft über `fallid`) werden sortiert nach `beginn` (Aufenthalt ohne
+  `beginn` zuletzt) und bei gleichem Beginn nach dem Primärschlüssel `fallaufenthaltid`; die erste
+  `oebeneid_station`, die eine positive vorzeichenbehaftete 32-Bit-Ganzzahl ist **und** in
+  `dev_omop.care_site` existiert, gewinnt. Keine gültige Station → NULL. Kein Abteilungs-Fallback,
+  keine erfundene Referenz, **kein Concept und keine Concept-Änderung**.
+* **Zentral gespeichert:** `visit_occurrence_unit_rule` in `mappings/care_site_mapping.json` (v1.4) mit
+  Entscheidung, Reviewer, Datum, `decision_scope`, `scope_limitation`, `clinical_meaning: false` und
+  `changes_approval_status: false`. Der Contract verweigert: andere Spalten als `oebeneid_station`,
+  abschaltbare Positivitäts- oder Zielprüfung, `no_valid_unit_action` ungleich `null`, Sortierung nach
+  Textfeldern, `nulls first`, fehlender stabiler Tie-Break, ein Concept-Feld im Block, ein Scope ohne
+  Hinweis auf VISIT_DETAIL und ein `changes_approval_status: true`.
+* **Implementierung:** `extract/visit_care_site_postgres_extract.py` (read-only; Zeilengrenze wirft statt
+  zu kürzen), `transform/visit_occurrence_care_site.py` (reine Auswahl),
+  `shared/visit_care_site_resolution.py` (Orchestrierung), Anwendung über
+  `transform_visit_occurrence(..., care_site_assignments=...)`, ohne Zuordnung bleibt
+  `_care_site_state = case_units_not_extracted`. Der VISIT_OCCURRENCE-Loader lehnt eine `care_site_id`
+  ab, die nicht in `CARE_SITE` existiert; die Validierung verwirft eine nicht-positive Referenz als
+  ungültigen Datensatz. Aggregierte Zustände stehen jetzt in den Quality-Records
+  (`care_site_state`) und in den DQ-Metriken `care_site_from_first_station`,
+  `care_site_negative_station_placeholder_cases`, `care_site_station_absent_in_target_cases`,
+  `care_site_case_units_unresolved`.
+* **Gemessen (read-only, 21.12.2026, alle abgeschlossenen Fälle):** 1.675.821 Fälle mit 10.040.317
+  Aufenthalten; **1.675.683 Fälle (99,9918 %) erhalten die erste gültige Station**, 138 Fälle haben
+  keinerlei Station und bleiben NULL; 0 Fälle mit ausschließlich negativen Platzhaltern; **0 positive
+  Stations-IDs fehlen in `dev_omop.care_site`** (die Zielprüfung hat also nie auf eine spätere Station
+  verschoben); 126 verschiedene Stationen; 36.974 Fälle mit mindestens einem Aufenthalt ohne `beginn`.
+* **Verifikation an der Stichprobe (100 Fälle, read-only):** 866 Aufenthaltszeilen, 58 verschiedene
+  Stationen (alle installiert), 100 × `first_valid_station`, 0 negative oder unzulässige IDs, 0 IDs ohne
+  Zielreferenz, **0 Abweichungen gegen eine unabhängige SQL-Implementierung derselben Regel**,
+  identische Zuordnung beim zweiten Lesen, `visit_concept_id` / `visit_type_concept_id` unverändert,
+  Zielzähler unverändert (`care_site` 9.838, `visit_occurrence` 1, `person` 1.640.270,
+  `visit_detail` 1), `writes=0`. `run_visit_occurrence_postgres_etl.py --mapping-mode approved
+  --row-limit 100` meldet jetzt zusätzlich `case care_site states (rule=CS-D9, attendances_read=866,
+  verified_units=58): {"first_valid_station": 100}`.
+* **Tests:** neu `tests/test_visit_occurrence_care_site.py` (38 Checks: Contract-Verweigerungen,
+  Adapter-Invarianten, Auswahlsemantik inkl. Tie-Break/Negativ/Absent/NULL-`beginn`/unverifiziert,
+  Transform inkl. „Concepts unverändert", Validierungs-Guard, Loader-Guard, SQLite-End-to-End der
+  Auflösung). Teststand: **459 bestandene Tests** (`python -m pytest tests`, 11 Opt-in-Tests skipped;
+  `python -m unittest discover -s tests` 459 OK).
+* **Unverändert geblieben:** keine Änderung an `dev_omop.care_site`, kein CARE_SITE-Loader, keine
+  Datenbank-Writes, keine Bulk-Loads, keine Commits.
+
+## Technischer Abschluss: CARE_SITE und VISIT_OCCURRENCE validiert (Stand 21.12.2026, elfter Schritt)
+
+CS-D9 ist **als validiert festgestellt**; damit gelten CARE_SITE und VISIT_OCCURRENCE für ihre
+nachgemessenen Umfänge als technisch abgeschlossen. Es wurde **keine weitere Mapping-Regel verändert**
+(keine Änderung an `mappings/visit_occurrence_mapping.json`, `mappings/visit_detail_mapping.json` oder an
+einem Guard/Scope in `mappings/care_site_mapping.json`), es gab **keine Datenbank-Writes**, **keine
+Bulk-Loads** und **keine Commits oder Pushes**. Prüfprotokoll: Dossier §11 von
+`docs/care_site_mapping_approval_record.md`.
+
+* **Testdokumentation:** **459 bestandene Tests** (`python -m pytest tests`, 11 Opt-in-PostgreSQL-Tests
+  skipped; `python -m unittest discover -s tests` = 459 OK) am 21.12.2026. Davon pinschen
+  `tests/test_visit_occurrence_care_site.py` 38 Checks für CS-D9,
+  `tests/test_care_site_mapping.py` 47 Checks für CS-D1 … CS-D8 und den Loader-Guard,
+  `tests/test_care_site_reconciliation.py` die Reconciliation.
+* **Gemessene CARE_SITE-Abdeckung:** VISIT_OCCURRENCE **1.675.683 von 1.675.821 abgeschlossenen Fällen
+  = 99,9918 %** mit der ersten gültigen Station (10.040.317 gelesene Aufenthalte), 138 Fälle ohne
+  Station verbleiben NULL, **0 positive Stations-IDs fehlen in `dev_omop.care_site`**, 126 verschiedene
+  Stationen; VISIT_DETAIL im Pipeline-Scope 6.402.496 von 6.402.841 Zeilen = 99,9946 %, 345 NULL, alle
+  157 benutzten Einheiten im Ziel; Zielbestand 9.838 `care_site`-Zeilen = 9.838 distinct IDs, 0 Duplikate,
+  0 negative IDs, 478 von 482 referenzierten Einheiten deckungsgleich (4 = CS-D3-Platzhalter).
+* **Einschränkungen:** siehe Dossier §11 — `place_of_service_concept_id` weiterhin NULL in allen 9.838
+  Zeilen (CS-D8 nicht autorisiert), terminologische `orgatype`-Klassifikation ungenehmigt, LOCATION
+  eigenes Projekt, 138 Fälle ohne Station ohne Abteilungs-Fallback, Aufenthalt ohne `beginn` sortiert
+  zuletzt, CS-D6 bleibt dokumentierte Abweichung.
+* **Dokumentationswiderspruch (bereits in `AGENTS.md` markiert, jetzt nachgemessen):**
+  `dev_omop.visit_detail` enthält eine Zeile (`visit_detail_id` 10518, Concepts 9201/32817,
+  `care_site_id` 17062, Elternbesuch 6350), obwohl `AGENTS.md` und dieser Bericht festhalten, dass
+  `load/visit_detail_load.py` nie gegen `dev_omop` ausgeführt wurde. Die Herkunft dieser Zeile ist vor
+  der nächsten VISIT_DETAIL-Beladung zu klären; in diesem Schritt wurde nichts geschrieben.
+
+### Projektstatus der vier Domänen (Stand 21.12.2026)
+
+| Domäne | Concept-/Regelstand | Technik | Verifikation | Offen |
+| --- | --- | --- | --- | --- |
+| **PERSON** | Gender-Werte freigegeben (13061→8532, 13062→8507, Prüfer „user-provided"); Spalten-Bindung `natperson.sex` → Katalog 13060 bewusst **nicht** konfiguriert | 18-Spalten-Vertrag, ID-Normalisierung auf vorzeichenbehaftete 32-Bit-Integer, ganzzahlige Tages-first-Datierung, kein Imputieren von Geburtsdaten; Load nur über kontrollierten Einzel-Pfad | 459 Tests; reale Einzelbeladung je einmal geprüft; Zielbestand 1.640.270 Personen; read-only-Kettenläufe `writes=0` | Quellenbestätigung der `sex`-Katalogbindung; `--execute`-Pfad von `run_person_load.py` (CSV-Loader ohne Einzel-Autorisierung) bleibt gegen das Datalake tabu |
+| **VISIT_OCCURRENCE** **abgeschlossen (Umfang: freigegebene Codes + CS-D9)** | 11→9201, 1→9202, Typ-Concept 32817, Precedence [11,1]; Registry ist einzige Quelle (`--mapping-mode approved` ist Default) | 17-Spalten-Vertrag; `care_site_id` nach CS-D9 = erste gültige Station des Falls (Contract-Guards: nur `oebeneid_station`, Positivität und Zielprüfung nicht abschaltbar, Sortierung nur `beginn` + `fallaufenthaltid`); Loader-FK-Guard gegen `PERSON` und `CARE_SITE` | 459 Tests; 100-Fall-Run 100 × `first_valid_station` mit 0 Abweichungen gegen unabhängige SQL-Implementierung; `--row-limit 100` und Kettenlauf `writes=0` | Statuscodes 0, 9, 10, 12, 13, 20, 25 bleiben unklassifiziert (Fälle werden nicht geladen); `fallnr` als `visit_source_value`; optionale VISIT-Zuordnungen |
+| **VISIT_DETAIL** (Prototyp) | Concept-Paar 9201 / 32817 freigegeben (Entscheidung A, Dossier `VD-APPR-2026-12-18`), umfanggebunden auf movementtype 157114 AND staytypeid 11 | 19-Spalten-Vertrag; `care_site_id` nach CS-D2 `station_then_department`; Loader existiert, verlangt Elternbesuch im Ziel und lehnt fehlende `CARE_SITE`-Referenzen ab | ausschließlich synthetisch (SQLite) verifiziert, inkl. 25 Ketten-Tests; Read-only-Kette 9/9 ok | kontrollierte Einzelbeladung gegen `dev_omop`; Katalogbindung `staytypeid` → 85656 bleibt pending; `ende`-Sentinel-Regel; **Herkunft der bestehenden Zielzeile 10518 klären** |
+| **CARE_SITE** **abgeschlossen (Identitätsmapping)** | CS-D1 … CS-D9 recorded, **CS-D9 validiert**; terminologisch nichts freigegeben (`mappings` leer, `approval.status` pending) | Zielbestand identitätsgleich mit `orgaebene`; bewusst **kein** Loader (`test_no_care_site_write_path_exists_anywhere`); `unit_reference_policy` erzwingt Identitätsprüfung; CS-D8 nur vorbereitet | Reconciliation exit 0, `clean=true`; Abdeckung wie oben gemessen; alle Zielzähler unverändert | `place_of_service_concept_id` NULL in 9.838 Zeilen (CS-D8-Ausführung nötig), `orgatype`-Klassifikation, LOCATION, CS-D6-Abweichung akzeptiert |
+
+Der Abschluss jeder Domäne ist umfanggebunden und schließt nichts anderes ein: keine Fachfreigabe wurde
+durch Technik ersetzt, kein Concept wurde erfunden, und kein Write wurde ausgeführt.
+
+## CONDITION_OCCURRENCE Phase 1: ORBIS-Diagnosequellen analysiert (Stand 21.12.2026, zwölfter Schritt)
+
+Neues Projektziel CONDITION_OCCURRENCE. Phase 1 ist **reine Quellanalyse** – bewusst ohne Transformer,
+ohne Loader, ohne Mapping-Datei. Ergebnis: `docs/condition_occurrence_source_analysis.md`. Alle Zahlen sind
+read-only Aggregate (`SET TRANSACTION READ ONLY`), Datenstand 21.12.2026 04:35.
+
+* **Diagnosekette festgestellt (3 Tabellen, 48,7 Mio. Zeilen):** `diagnosen` (416.421 Master: `diagnr`,
+  `diagbez`, Version über `diagtypid`; `diagnoseid` wie `(diagnr, diagtypid)` eindeutig gemessen),
+  `fall_diagnosen` (15.292.756 Fallzeilen, `falldiagnosenid` eindeutig, **kein eigenes Datum**),
+  `fall_diag_arten` (32.954.372 Klassifikationszeilen mit `hauptneben`, `diagartid`, `storno*`, `verdacht`,
+  `todesursache`, `oebeneid` und **`feststdatum` in 100 % der Zeilen**). Wörterbücher: `diagnosetyp`
+  (30 Katalog-/ICD-10-GM-Versionen), `diagnoseart` (13 Diagnosearten), `diag_detail_typ` (8).
+* **Ausgeschieden mit Messbeleg (nicht nach Namen):** `catalogdef`/`catalogtext`/`bendefkatalog`
+  (`diagnosistype` trifft in **0** von 32.954.372 Zeilen), `hlglied`/`hlst` (Labor, nicht ICD-Hierarchie),
+  `fall_drg` (nur ICD-Aggregatwerte), `fall_icpm`/`op*` (Prozeduren), `tmp_trino_*` (Replika-Artefakte).
+* **Beziehungen gemessen:** `fall_diagnosen→diagnosen` 100 %; `→fall` 96,64 % (513.710 Fehltreffer);
+  `fall_diag_arten→fall_diagnosen` 100 %; `→fall` 96,12 %; Patienten 1.016.409, davon 99,93 % in
+  `dev_omop.person`; `oebeneid` 32.513.729 = **100 %** in Ziel-CARE_SITE. Quelle deklariert **0** PK/FK.
+* **Versionen:** `diagtypid` trägt die ICD-10-GM-Version (2026 = 831.649 Zeilen, 2022–2026 zusammen
+  4.248.227 = 27,8 %, Rest ≤ 2021); 21.861 von 29.209 Codes in mehreren Versionen → Schlüssel ist
+  `(diagnr, diagtypid)`. Ziel: nur **`ICD10GM 2026`**, **kein** Standard-Concept darin, Zielkonzepte liegen
+  über `Maps to` in SNOMED (18.141 Condition-Ziele, 1.985 Konzepte mehrdeutig).
+* **Abdeckung (zeilengewichtet):** 83,90 % gültiges Condition-Concept, davon 79,75 % mit eindeutigem
+  Standard-Ziel, 2,44 % mehrdeutig, 1,70 % ohne `Maps to`; 15,25 % Codes außerhalb der Condition-Domain
+  (92,1 % Kapitel Z); 0,81 % nur verworfen; 0,036 % Code fehlt (5.520 davon heilen durch exakten
+  Dolch/Stern-Strip). Die alte Roadmap-Zahl 57,5 % ist die Presence **aller** Master-Codes und für die
+  loadbare Menge nicht maßgeblich.
+* **Offen:** CD-D1 … CD-D12 (Auswahl, Haupt/Neben, Datierung, Domain-fremde Codes, Mehrdeutigkeit,
+  Versionstragweite, Condition Status, Besuchsreferenz, Type Concept, ID-/Batch-Verfahren, unklare Felder,
+  Sonderzeichen). Nichts davon ist entschieden; kein Reviewer genannt.
+* **Sicherheit:** keine Datenbank-Writes, keine Bulk-Loads, kein Export von Patientendaten, keine Commits
+  oder Pushes; Zielzähler unverändert (`condition_occurrence` 0). Teststand unverändert 459 Tests.
+
+## CONDITION_OCCURRENCE Phase 2: Readiness-Messwerkzeug und CD-Entscheidungsdossier (Stand 21.12.2026, dreizehnter Schritt)
+
+Phase 2 bleibt **read-only**: kein Transformer, kein Loader, keine Mapping-Datei, keine Freigabe. Neu
+sind das wiederholbare Messwerkzeug und das Entscheidungsdossier
+`docs/condition_concept_approval_record.md` (CD-D1 … CD-D12 mit Evidenz, Optionen, Empfehlung und
+Auswirkung; Signaturblock bewusst leer).
+
+* **Neue Module:** `extract/condition_occurrence_postgres_extract.py` (read-only, Personendecke 100,
+  Zeilengrenzen werfen fail-loud), `shared/condition_mapping_analysis.py` (12 Code-Zustände je
+  `(diagnr, diagtypid)` über `ConceptMapper`/`ConceptLookup`/`VocabularyRepository`, Approval-Gate mit
+  `LocalMappingRegistry`), `reporting/condition_report.py` (reine pandas-DQ-Kennzahlen),
+  `run_condition_occurrence_readiness.py` (Runner ohne `--execute`, ohne Autorisierung, ohne Record-ID;
+  `--scope sample|population|both`).
+* **Ausgeführt und verifiziert:** `--scope population` (Populationsaggregate, reproduziert Phase 1 auf
+  die Zeile: 12.830.255 = 83,90 % gültiges Condition-Concept, 12.196.663 = 79,75 % eindeutiges
+  Standard-Ziel, 373.544 = 2,44 % mehrdeutig, 260.048 = 1,70 % ohne `Maps to`, 2.332.305 = 15,25 %
+  domänenfremd, 124.629 nur verworfen, 5.567 Code fehlt) und `--scope sample --person-limit 15`
+  (160 Codes, 319 Zeilen, 87,77 % Paare mit eindeutigem Standard-Ziel, 9 mehrdeutige Paare ohne jede
+  Auswahl, 29 Paare mit Ziel außerhalb der Condition-Domain).
+* **Neue Messungen:** `(diagnr, diagtypid)`-Paare in den Daten **173.889** (gegenüber 16.787 Codes);
+  513.710 Diagnosen-Zeilen (3,36 %) ohne `fall`-Zeile; **6** Diagnosen-Zeilen mit Elternbesuch im Ziel;
+  Stichprobe: 35 von 86 Fällen mit mehreren aktiven `H`-Zeilen, 12,64 % Storno, `verdacht` nur
+  `G`/`V`/`Z`/`A`; Spaltentypen `fremddiagid` (varchar, 99,999 % gefüllt), `fallid_trans` (nie NULL),
+  `sortnr` (nie gefüllt), `nostatistics` (ein Wert), `zuord` (33 Werte, 100 % gefüllt).
+* **Operativer Befund:** jeder Vokabular-Leszugriff gegen `dev_omop` kostet gemessen 0,6–1,3 s, eine
+  Einzelcode-Auflösung also ≈ 3 s je Code (1.143 Codes ≈ 57 min). Deshalb ist die Einzelcode-Auflösung
+  durch `--max-resolved-codes` (Default 200) gedeckelt und prüft vor dem ersten Leszugriff; die
+  Populationsvariante rechnet klassenweise in der Datenbank.
+* **Teststand:** 34 neue synthetische Offline-Tests (`tests/test_condition_readiness.py`,
+  `tests/synthetic_condition_db.py`, In-Memory-SQLite, ohne `.env`). Gesamt: **493 passed, 11 skipped**
+  (`pytest tests`) bzw. **493 OK** (`unittest discover`).
+* **Sicherheit:** alle Läufe in `read_only_connection`; Zielzähler unverändert (`person` 1.640.270,
+  `visit_occurrence` 1, `visit_detail` 1, `care_site` 9.838, `condition_occurrence` **0**, `location` 0);
+  keine personenbezogenen Exporte (Logzeilen sind aggregat- und codefrei, durch Test erzwungen);
+  `mappings/condition_occurrence_mapping.json` existiert weiterhin **nicht**; keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 2.1: Entscheidungsvorlage und ausführbarer Regel-Nachweis (Stand 21.12.2026, vierzehnter Schritt)
+
+Phase 2.1 bleibt **read-only** und verändert die Phasengrenze nicht: weiterhin kein Transformer, kein
+Loader, keine Validierung, keine Mapping-Datei, keine Freigabe, kein Reviewer. Neu ist, dass CD-D1 …
+CD-D12 als **zwölf bestätigbare Einzelregeln** vorliegen und dass diese Regeln ausführbar nachgewiesen
+sind, ohne etwas freizugeben.
+
+* **Dossier erweitert** (`docs/condition_concept_approval_record.md`, kein neues Dokument): §2.4 … §2.8
+  neue Messungen, **§8 Entscheidungsvorlage** (je CD ein fett gesetzter Regeltext mit gemessener Folge
+  und der Alternative bei Nichtbestätigung), **§9** was der Nachweis zeigt und was nicht, **§10**
+  Einzelbestätigungstabelle mit Spalte für eine abweichende Fassung, **§11** die Abfragen zu §2.4 … §2.8
+  (wiederholbar). §6 bleibt leer und verweist jetzt auf §10.
+* **Ausführbarer Nachweis, ausschließlich in `tests/`:** `tests/condition_rule_examples.py` (die Regeln
+  als reine Funktionen) und `tests/test_condition_rule_demonstration.py` (34 Tests, ein Block je CD,
+  gegen die synthetische Vokabular-Kette). Ein Test prüft, dass `transform/`, `load/`, `validation/` und
+  `mappings/` frei von CONDITION-Code bleiben und die Mapping-Datei fehlt.
+* **Neue Messungen (Aktivebene, alle Aggregate):** von 32.954.372 Klassifizierungszeilen sind
+  29.670.401 aktiv; davon 23.393.588 (78,84 %) mit eindeutigem Standard-Ziel, 677.936 (2,28 %)
+  mehrdeutig, 522.462 (1,76 %) mit gültigem Concept ohne `Maps to`, **0** mit nur ungültigen Zielen,
+  5.076.415 (17,11 %) ohne gültiges Condition-Concept — die Klassen summen exakt.
+* **CD-D1/D2:** Artentabelle mit aktiv/storniert/`H`/`N` je `diagartid`; die Spaltensummen reproduzieren
+  §2.1 exakt. 2.057.913 der 4.198.883 Fälle mit aktiver Hauptdiagnose haben mehrere; kein Tie-Break
+  entscheidet mehr als die Hälfte (Art 5: 1.579.564, lässt 62,3 % offen). `hauptneben` ist in jeder
+  aktiven Zeile `H` oder `N`; 96,8 % der aktiven Verdachtszeilen gehören zu Art 10.
+* **CD-D3:** in abgeschlossenen Fällen liegen 98,76 % der Zeilen im Fenster `[aufndat, entldat]`,
+  328.386 (1,24 %) außerhalb. In der 100-Personen-Stichprobe sind 1.015 von 7.301 eindeutig auflösbaren
+  Zeilen (13,9 %) Fälle **ohne Entlassdatum** — das Fenster ist dort nicht prüfbar, was die
+  offene-Fall-Klausel in der Regel nötig macht.
+* **CD-D6:** 24 benutzte Versionen (id 21 = 2004 … id 43 = 2026 BfArM), 13.049 in Fällen benutzte Codes
+  in 173.889 Paaren, 6.616 Codes in > 15 Versionen; Anteil eindeutiger Ziele je Version 74,52 – 82,18 %
+  (nahezu konstant), aber **alle** 124.629 nur-verworfen-Zeilen liegen in Versionen ≤ 2021.
+* **CD-D7/CD-D9:** 62 beobachtete Kombinationen `diagartid × hauptneben × verdacht` (7 ≥ 1 Mio,
+  20 < 100); 22 installierte Condition-Status-Konzepte, deren `vocabulary`-Eintrag **keine** Version
+  trägt; 81 Type-Concepts (`Type Concept 20260202`).
+* **CD-D10:** `falldiagartid` ist in allen 32.954.372 Zeilen eindeutig, Bereich 10.023 … 39.238.164,
+  deutlich innerhalb der 32-Bit-Grenze. Die frühere Hash-Empfehlung ist damit **überholt**; die Regel
+  lautet Identität (`condition_occurrence_id = falldiagartid`), Doppelung = Konflikt, nie Update.
+* **100-Personen-Batch unter den empfohlenen Regeln:** 6.155 von 9.200 aktiven Zeilen (66,90 %)
+  bestehen alle Regeln gleichzeitig; die restlichen eindeutigen Zeilen sind nach Grund aufgeschlüsselt
+  (103 nach Entlassung, 24 vor Aufnahme, 4 Person fehlt, 1.015 offener Fall).
+* **Teststand:** 34 neue Offline-Tests. Gesamt: **527 passed, 11 skipped** (`pytest tests`).
+* **Sicherheit:** alle Abfragen in `read_only_connection`; Zielzähler unverändert (`person` 1.640.270,
+  `visit_occurrence` 1, `visit_detail` 1, `care_site` 9.838, `condition_occurrence` **0**, `location` 0);
+  keine personenbezogenen Ausgaben; `mappings/condition_occurrence_mapping.json` existiert weiterhin
+  nicht; keine Commits oder Pushes.
+
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 309 bestandene Tests (`unittest discover`, ohne databankabhängige Opt-in-Integrationstests; `python -m pytest tests` meldet zusätzlich 11 übersprungene Opt-in-Tests).
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 527 bestandene Tests am 21.12.2026 (`unittest discover`, ohne databankabhängige Opt-in-Integrationstests; `python -m pytest tests` meldet zusätzlich 11 übersprungene Opt-in-Tests). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness und 34 Tests des ausführlichen CONDITION-Regel-Nachweises hinzu.
  Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader und der CARE_SITE-Abgleich sind nur synthetisch verifiziert; der CARE_SITE-Abgleich wurde zusätzlich read-only gegen die echten Schemas ausgeführt. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 Für die Kette PERSON → VISIT_OCCURRENCE → VISIT_DETAIL gibt es zwei geprüfte Ebenen: synthetische Parent-First-Integrationstests (`tests/test_parent_first_integration.py`, echte Guard-Runner auf In-Memory-SQLite, ohne Datenbankzugriff) und einen gemeinsamen Read-only-Prüfbefehl `run_all_postgres_etl.py`, der alle drei Pipelines gegen eine gemeinsame Engine in Abhängigkeitsreihenfolge ausführt (`shared/db_engine.database_engine`). Der Prüfbefehl besitzt weder `--execute` noch eine Autorisierung noch ein Datensatzkennzeichen und kann daher nicht schreiben; die Stage-Ausgabe ist aggregiert. Verifiziert am 18.12.2026 mit `--row-limit 5`: alle drei Stufen `ok`, `writes=0`, Exit-Code 0, Zielzeilenzahlen unverändert (person 1.640.060, visit_occurrence 1, visit_detail 0, care_site 9.838). Die VISIT_DETAIL-Stufe meldet dabei `approval_pending`, was die fehlende Fachfreigabe von einem technischen Fehler trennt.
 
 Seit 18.12.2026 gibt es zusätzlich einen kontrollierten Ketten-Prüfbefehl für **einen** Datensatz: `run_single_patient_end_to_end.py` läuft ein einziges Kandidatenpaar durch die ganze Kette (feste Stufen `candidate`, `foreign_keys`, `person`, `visit_occurrence`, `visit_detail`, `care_site`, `required_columns`, `concept_mapping`, `approval_blockers`) und wiederverwendet dabei die bestehenden Einzel trockenlauf-Pfade samt `read_only_connection`. Die Kandidaten-Eignung ist in SQL festgelegt (abgeschlossener Fall `falltyp = 2` mit `entldat` und `fallstatus = 11`, Aufenthalt im gemessenen VISIT_DETAIL-Umfang `movementtype = 157114` / `staytypeid = 11` mit `beginn` und `ende`, lebende Person, auflösbare Einheit in `dev_omop.care_site`) und `--candidate-mode` (`auto`, `reuse-existing-parent`, `chain-ready`) filtert die Ziel-Voraussetzung ebenfalls in SQL, nicht nach dem Holen. Der Befehl kann nicht schreiben: kein `--execute`, keine Autorisierung, kein Datensatzkennzeichen; eine blockierte Stufe ist kein Fehler (Exit 0, nur `failed` ergibt Exit 1). Kennungen werden nie ausgegeben, und nur `--selection-file` schreibt sie in das gitignore-te `data/output`. Verifiziert am 18.12.2026 mit `--candidate-scan-limit 5 --care-site-rule station_then_department`: `reuse-existing-parent` 9/9 Stufen `ok`, `writes=0`, Exit 0 (Person `already_in_target`, Elternbesuch `existing_id_conflicts=1`, Detail `pending_details=1 approval_pending`, Spaltenverträge 18/17/19/6 voll); `chain-ready` `failed=0 blocked=2 writes=0`, Exit 0 (Person `missing_in_target` mit 1 gültigen Zeile, danach VISIT_OCCURRENCE `blocked: parent_person_in_target=0` und VISIT_DETAIL `blocked: missing_target_reference=person,parent_visit`). Zielzeilenzahlen nach beiden Läufen unverändert (person 1.640.060, visit_occurrence 1, visit_detail 0, care_site 9.838). Die Kette ist damit bis zur Freigabe technisch durchgeprüft; eine freigegebene Beladung bleibt offen. Abgedeckt sind die Abläufe durch 25 synthetische Integrationstests in `tests/test_single_patient_end_to_end.py` (In-Memory-SQLite, erfundene Kennungen, kein Datenbankzugriff).
 
-Die Konsolidierung der Katalogbindungen ist durch `tests/test_catalog_binding_consolidation.py` maschinell festgehalten: 11 Offline-Tests ohne Datenbank prüfen die freigegebenen Gender-Zuordnungen samt Prüfer-Metadaten, das Fehlen eines `catalog_binding`-Blocks für `natperson.sex`, die bestätigte `lid`/`lid`-Bindung von `fall_status.fallstatus` bei bleibend pending-Konzepten, die `dbuid`/`dbuid`-Bindung von `movementtype`, die bewusst pending-Bindung von `staytypeid` samt Klassifizierung, exakt vier Adapter-Blockierer, die Katalog-IDs gegen die unterstützte Menge und die Rollen-Erwartung, exakte Quellfeldnamen, dass `reviewed_by` nie über `"user-provided"` hinausgeht, und `UNVERIFIED` in allen Pipelines.
+Die Konsolidierung der Katalogbindungen ist durch `tests/test_catalog_binding_consolidation.py` maschinell festgehalten: 12 Offline-Tests ohne Datenbank prüfen die freigegebenen Gender-Zuordnungen samt Prüfer-Metadaten, das Fehlen eines `catalog_binding`-Blocks für `natperson.sex`, die bestätigte `lid`/`lid`-Bindung von `fall_status.fallstatus`, die `dbuid`/`dbuid`-Bindung von `movementtype`, die bewusst pending-Bindung von `staytypeid` samt Klassifizierung, die frei gegebene VISIT_DETAIL-Zuordnung exakt innerhalb des unterzeichneten Umfangs, dass der Adapter nur auf die unterzeichnete Signatur aktivierbar ist, die Katalog-IDs gegen die unterstützte Menge und die Rollen-Erwartung, exakte Quellfeldnamen, dass `reviewed_by` nie über `"user-provided"` und `"Egor Porotikov"` hinausgeht, sowie `UNVERIFIED` auf der VISIT_OCCURRENCE-Seite bei gepinnter VISIT_DETAIL-Seite.
 
 ## Offene Punkte und nächste Schritte
 
-1. Klinische Concept-Zuordnung für VISIT_DETAIL vervollständigen und fachlich freigeben (blockiert den realen VISIT_DETAIL-Load; Roadmap F1). Seit 18.12.2026 gibt es dafür eine dokumentierte, rein lesende Grundlage: `mappings/visit_detail_mapping.json` führt die Zielkandidaten ohne `target_concept_id`, meldet über `--mapping-shadow` sowie den Freigabe-Adapter, welche Bedingungen fehlen, und seit der Konsolidierung am selben Tag ist die Feld-Katalog-Bindung von `movementtype` (Katalog 12511, `dbuid`) bestätigt, während `staytypeid` auf `pending` bleibt. Freigegeben ist dadurch nichts: der Resolver endet mit `reviewed_local_mapping_not_found` und der Adapter mit `activatable=false`. Seit demselben Tag liegt das eigentliche Freigabe-Dossier vor (`docs/visit_detail_concept_approval_record.md`, `approval_proposal` in `mappings/visit_detail_mapping.json`) mit dem technischen Vorschlag 9201 + 32817, der CDM-Begründung, den Vokabularnachweisen, den abgelehnten Alternativen, dem unteschriebenen Signaturblock und der exakten kontrollierten Beladeprozedur; entschieden ist damit weiterhin nichts.
+1. Klinische Concept-Zuordnung für VISIT_DETAIL vervollständigen und fachlich freigeben (blockiert den realen VISIT_DETAIL-Load; Roadmap F1). Seit 18.12.2026 gibt es dafür eine dokumentierte, rein lesende Grundlage: `mappings/visit_detail_mapping.json` führt die Zielkandidaten ohne `target_concept_id`, meldet über `--mapping-shadow` sowie den Freigabe-Adapter, welche Bedingungen fehlen, und seit der Konsolidierung am selben Tag ist die Feld-Katalog-Bindung von `movementtype` (Katalog 12511, `dbuid`) bestätigt, während `staytypeid` auf `pending` bleibt. Freigegeben ist dadurch nichts: der Resolver endet mit `reviewed_local_mapping_not_found` und der Adapter mit `activatable=false`. *(Stand 21.12.2026, vierter Schritt: die Fachfreigabe ist erteilt — Entscheidung A, unterzeichnet am 21.12.2026 von `Egor Porotikov`. Beide Einträge stehen auf `approval_status: approved` samt `reviewed_by` / `reviewed_at` und dem gebundenen Umfang, `approved_mappings` ist 2, der Adapter meldet `activatable=true` mit leerer Blockiererliste, und `--mapping-mode approved` löst 9201 / 32817 automatisch aus der Registry auf. Der reale VISIT_DETAIL-Load ist damit nicht mehr konzeptionell blockiert; offen sind die kontrollierte Einzelbeladung, die Katalogbindung `staytypeid` und die `ende`-Sentinel-Regel, siehe Punkt 13.)*
 2. Anwesenheitsintervalle von VISIT_DETAIL gegen die jeweiligen übergeordneten VISIT-Zeiträume validieren: implementiert und synthetisch getestet (Intervall außerhalb der ElternZeiten ist ungültig, unvollständige ElternDaten bleiben `pending_review`).
 3. Einen transaktionalen VISIT_DETAIL-PostgreSQL-Loader implementieren: implementiert (`load/visit_detail_load.py`), verifiziert ausschließlich mit synthetischen SQLite-Tests.
 4. Eine kontrollierte Einzelbeladung von VISIT_DETAIL prüfen: der read-only-Kettentest für einen Datensatz existiert seit 18.12.2026 (`run_single_patient_end_to_end.py`); die reale Beladung bleibt offen, weil das Concept-Paar nicht freigegeben ist, und die Reihenfolge Elternbesuch vor Detail ist zu beachten.
 5. Referenzielle Integrität zwischen VISIT_DETAIL, VISIT_OCCURRENCE und PERSON verifizieren: Vor-Insert-Prüfung gegen die Zieltabellen ist implementiert; der Read-only-Dry-Run gegen `dev_omop` wurde ohne Fehler reflektiert, ein realer Insert steht aus.
 6. Integrationstests für alle drei unabhängigen Pipelines vervollständigen: die Parent-First-Kette ist synthetisch abgedeckt (`tests/test_parent_first_integration.py`, zusätzlich 25 Ketten-Tests in `tests/test_single_patient_end_to_end.py`), der gemeinsame Read-only-Prüfbefehl `run_all_postgres_etl.py` und der Einzel-Ketten-Prüfbefehl `run_single_patient_end_to_end.py` existieren; offen bleibt ein echter, freigegebener Kettentest auf `dev_omop` (Elternbesuch vor Detail), sobald die Fachfreigaben vorliegen.
-7. Die noch offenen optionalen VISIT_OCCURRENCE-Zuordnungen sowie die Verwendung von `fallnr` als `visit_source_value` fachlich entscheiden.
+7. VISIT_OCCURRENCE-Concepts sind seit 21.12.2026 freigegeben und aus der Registry verdrahtet (`VO-APPR-2026-12-21`: 11 -> 9201, 1 -> 9202, Typ-Concept 32817); offen sind nur die noch nicht klassifizierten Statuscodes 0, 9, 10, 12, 13, 20 und 25 (6,4 % der gestochproten abgeschlossenen Fälle tragen keinen freigegebenen Code), optionale Zuordnungen und die Verwendung von `fallnr` als `visit_source_value`.
 8. Vor einer produktionsweiten Beladung Umfang, Laufzeit, Wiederanlauf und Datenqualitätskontrollen gesondert testen.
-9. Die Katalogbindung `fall_status.fallstatus` (Katalog 85656, `lid`) ist seit 18.12.2026 bestätigt und dokumentiert; offen sind die klinische Freigabe von 1 zu 9202 und 11 zu 9201 durch eine benannte Freigabeperson, das Pinning der `Visit`-Vocabulary-Version sowie die Klärung der drei in der Quelle nie auftretenden Katalogeinträge. Die installierten Versionen sind am 18.12.2026 gemessen und dokumentiert (`Visit 20211216`, `Type Concept 20260202`); in den Mapping-Konfigurationen steht weiterhin bewusst `UNVERIFIED`, weil das Festlegen eine Prüferentscheidung ist.
-10. CARE_SITE: Verknüpfungsnachweis und Zielbestand sind seit 18.12.2026 gemessen. `dev_omop.care_site` enthält die Orga-Struktur bereits vollständig und deckungsgleich mit `orgaebene`; ein eigener CARE_SITE-Loader ist damit kein Bauprojekt, sondern eine geprüfte No-Op. Offen sind F4a (welche Orga-Ebene ein Besuch referenziert, Empfehlung: Station, sonst Department, sonst null) und F4b (die installierte Tabelle hat kein `organization_id` und weicht damit von CARE_SITE in OMOP CDM v5.4 ab). Erst danach wird `care_site_id` in VISIT_OCCURRENCE und VISIT_DETAIL verdrahtet.
+9. Die Katalogbindung `fall_status.fallstatus` (Katalog 85656, `lid`) ist seit 18.12.2026 bestätigt; die klinische Freigabe von 11 zu 9201, 1 zu 9202 und des Typ-Concepts 32817 ist am 21.12.2026 durch `Egor Porotikov` erfolgt und in `docs/visit_occurrence_concept_approval_record.md` dokumentiert. Beide Mapping-Konfigurationen sind jetzt signiert und auf die gemessenen installierten Versionen `Visit 20211216` und `Type Concept 20260202` gepinnt; die Pins sind technisch und keine klinische Freigabe. Offen bleiben die fachliche Behandlung der in der Quelle nie auftretenden Katalogeinträge und der in der Quelle vorkommenden, aber nicht freigegebenen Codes 0, 9, 10, 12, 13, 20 und 25.
+10. CARE_SITE: **für das geprüfte Identitätsmapping technisch abgeschlossen am 21.12.2026** — alle acht Entscheidungen CS-D1 … CS-D8 sind von `Egor Porotikov` decided und als elektronische Nachweise recorded (Dossier §8, `decision_register`, `closure.status = technically_closed_for_identity_mapping`, Dossier §10). Umsetzung: CS-D3 negative Platzhalter bleiben NULL mit eigener DQ-Ursache `negative_unit_placeholder`; CS-D4 verifizierbare historische und `(INAKTIV)`-Einheiten dürfen referenziert werden (`unit_reference_policy`, Identitätsprüfung nicht abschaltbar); CS-D5 `location_id` bleibt NULL und LOCATION ist ein eigenes Projekt (112 von 151 nutzbaren Einheiten haben mehrere aktuelle Adresszeilen, `adressartnr` ohne Labels); CS-D6 fehlende `organization_id` ist dokumentierte Abweichung ohne DDL (die Quelle könnte sie liefern: `organameid` in 9.843/9.843 Zeilen, 20 verschiedene Werte); CS-D7 bewusst kein Loader, die Reconciliation bleibt Pflichtprüfung (`closure.required_checks`); CS-D8 UPDATE NULL → 0 ist nur vorbereitet (`execution_authorised: false`, 9.838 geplante Zeilen) und wurde nicht ausgeführt. **Ausdrücklich offen bleiben:** die terminologische Klassifikation (alle 20 `orgatype`-Codes von Katalog 44133 pending, `Place of Service` nicht installiert, 100 % der Katalogeinträge ohne Labels), `place_of_service_source_value`, LOCATION und die CS-D8-Ausführung (autorisiertes Schreiben außerhalb der Pipelines). Ursprünglicher Befund vom 18.12.2026: Verknüpfungsnachweis und Zielbestand sind gemessen; `dev_omop.care_site` enthält die Orga-Struktur bereits vollständig und deckungsgleich mit `orgaebene`, ein eigener CARE_SITE-Loader ist damit kein Bauprojekt, sondern eine geprüfte No-Op. Die Position „VISIT_OCCURRENCE behält `care_site_id` null" gilt seit dem zehnten Schritt nicht mehr: CS-D9 füllt die Spalte mit der ersten gültigen Station des Falls.
 11. Visit-Domain-Konzept für VISIT_DETAIL (F1): die messbare Grundlage ist seit 18.12.2026 dokumentiert, die fachliche Entscheidung ist offen. Für eine schlüsselbasierte, prüfbare Zuordnung fehlen vier Angaben von der Quellenverantwortung: (a) die Labels von Katalog 43897 (`ORGACHARACTERISTICS_<n>`, `shorttext` ist im Datalake durchgehend null) und ob ein Merkmal ICU, Normalstation oder Isolation bedeutet; (b) Bestätigung, ob `medicalcasestate` die deklarierte 85656-Schlüsselspalte ist (die 6 Werte treffen als `dbuid` auf genau diesen einen Katalog); (c) eine Entscheidung zu den 24,7 % Zeilen auf Aufnahme-/Notaufnahme-benannten Stationen, die eher eine VISIT-Frage (262/9203) als ein Detail-Konzept ist; (d) Umgang mit `(INAKTIV)`-Einheiten und mit ICU-Signalen, die nur im Department-Namen stehen. Zusätzlich ist die Modellfrage offen, weil das installierte `Visit`-Vocabulary kein Konzept für einen gewöhnlichen Stationsaufenthalt kennt: für rund 98 % der Zeilen gäbe es auch bei verifizierter Bindung kein spezifisches Konzept, sie blieben also null bzw. 0 mit Status `pending_review`. Ein Konzept aus einem Einheiten- oder Department-Namen abzuleiten, ist nach Messung ausdrücklich keine Option (die Ebenen wiedersprechen einander, alle ICU-benannten Stationen sind inaktiv).
 12. Offen gebliebene Quellenbestätigungen nach der Konsolidierung vom 18.12.2026: (a) `ORBIS.natperson.sex` – die Werte 13061/13062 sind freigegeben, aber keine Quellenbestätigung, dass die Spalte an Katalog 13060 gebunden ist; deshalb bleibt dort jede Feld-Bindung unkonfiguriert; (b) `ORBIS.fall_aufenthalt.staytypeid` – technisch validiert und durch `medicalcasestate` korroboriert, Bestätigung der Quellenverantwortung steht aus, zumal Katalog 85656 bereits an `fall_status.fallstatus` gebunden ist; (c) `medicalcasestate` selbst hat weder Spaltentext noch Fremdschlüssel; (d) die vier in `movementtype` nie aufgetretenen Katalogeinträge von 12511 und die `de`-einzige Lokalisierung sind ungeklärt. An der klinischen Freigabe ändert nichts davon etwas.
-13. Freigabeentscheidung VISIT_DETAIL-Concept-Paar (Dossier `VD-APPR-2026-12-18`): eine namentliche Prüferperson muss (a) den Vorschlag 9201 für `visit_detail_concept_id` annehmen oder ablehnen und dabei die dokumentierte Einschränkung ausdrücklich bewerten, dass 9201 das Elternkonzept wiederholt und keine eigene klinische Information trägt; (b) entscheiden, ob `visit_detail_type_concept_id` beim generischen 32817 bleibt oder 32828 (EHR episode record) beziehungsweise 32827 (EHR encounter record) wird; (c) `reviewed_by`, `reviewed_at` und Provenienz selbst eintragen und die gemessenen Vocabulary-Versionen (`Visit 20211216`, `Type Concept 20260202`) pinnen. Nichts davon wird von der ETL-Seite vorgearbeitet. Zusätzliche offene Regel vor einer Bulk-Beladung: Umgang mit `ende`-Sentinel-Werten in ferner Zukunft (2 von 1.387 Stichprobenzeilen) – `ende` null lehnt der Loader bereits ab.
+13. Freigabeentscheidung VISIT_DETAIL-Concept-Paar (Dossier `VD-APPR-2026-12-18`): **entschieden am 21.12.2026** — Entscheidung A, angenommen und unterschrieben von `Egor Porotikov` (`docs/visit_detail_concept_approval_record.md` §9). Angenommen: 9201 für `visit_detail_concept_id` (unter der ausdrücklich bestätigten Einschränkung, dass das Konzept das Elternkonzept wiederholt und die Station über `CARE_SITE` läuft) und 32817 für `visit_detail_type_concept_id`; die gemessenen, zuvor gepinnten Vocabulary-Versionen `Visit 20211216` und `Type Concept 20260202` werden vertreten. Abgeschlossen ist damit auch die technische Seite: beide Registry-Einträge tragen die Freigabefelder, der Adapter ist aktivierbar, `--mapping-mode approved` löst das Paar ohne manuelle Concept-IDs auf der Kommandozeile auf. Offen bleiben nach dieser Entscheidung: (a) die kontrollierte Einzelbeladung nach dem protokollierten Verfahren in §8 des Dossiers — sie ist die einzige Stelle, die `dev_omop.visit_detail` schreibt, und wurde noch nie ausgeführt (Elternbesuch vor Detail, `--row-limit 1`, beide Autorisierungsflags); (b) die Katalogbindung `staytypeid` → 85656, die von Entscheidung A ausdrücklich nicht erfasst ist und deren Kandidat deshalb `pending` bleibt; (c) eine Regel für `ende`-Sentinel-Werte in ferner Zukunft (2 von 1.387 Stichprobenzeilen) vor jeder Bulk-Beladung — `ende` null lehnt der Loader bereits ab.

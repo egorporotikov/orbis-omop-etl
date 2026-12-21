@@ -25,6 +25,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                     "falltyp": "2",
                     "fallid": "synthetic-fall-1",
                     "persnr": "synthetic-person-1",
+                    "care_site_state": "first_valid_station",
                 },
                 {
                     "record_type": "fall",
@@ -35,6 +36,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                     "falltyp": "1",
                     "fallid": "synthetic-fall-2",
                     "persnr": "synthetic-person-2",
+                    "care_site_state": "no_station_on_attendances",
                 },
                 {
                     "record_type": "fall",
@@ -45,6 +47,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                     "falltyp": "2",
                     "fallid": "synthetic-fall-3",
                     "persnr": "synthetic-person-3",
+                    "care_site_state": "negative_station_placeholder",
                 },
                 {
                     "record_type": "fall",
@@ -55,6 +58,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                     "falltyp": "2",
                     "fallid": "synthetic-fall-4",
                     "persnr": "synthetic-person-4",
+                    "care_site_state": "station_absent_in_target",
                 },
                 {
                     "record_type": "fall",
@@ -67,6 +71,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                     "falltyp": "2",
                     "fallid": "synthetic-fall-5",
                     "persnr": "synthetic-person-5",
+                    "care_site_state": "case_units_not_extracted",
                 },
                 {
                     "record_type": "fall_status",
@@ -77,6 +82,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                     "falltyp": pd.NA,
                     "fallid": "synthetic-fall-6",
                     "persnr": pd.NA,
+                    "care_site_state": pd.NA,
                 },
             ]
         )
@@ -96,6 +102,10 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                 "missing_end_dates": 2,
                 "unsupported_falltyp_values": 1,
                 "missing_classification_statuses": 2,
+                "care_site_from_first_station": 1,
+                "care_site_negative_station_placeholder_cases": 1,
+                "care_site_station_absent_in_target_cases": 1,
+                "care_site_case_units_unresolved": 1,
             },
         )
         pending_group = groups.loc[
@@ -125,6 +135,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
 
         output = "\n".join(captured.output)
         self.assertIn("included_visits=1", output)
+        self.assertIn("care_site_from_first_station=1", output)
         self.assertIn("no matching fall_status rows", output)
         self.assertNotIn("synthetic-fall-", output)
         self.assertNotIn("synthetic-person-", output)
@@ -136,6 +147,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                 "record_type",
                 "record_status",
                 "quality_issues",
+                "care_site_state",
                 "aufndat",
                 "entldat",
                 "falltyp",

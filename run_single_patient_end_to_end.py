@@ -43,29 +43,44 @@ from extract.postgres_utils import (
     validate_extraction_limits,
 )
 from run_person_postgres_etl import run_person_postgres_single_patient_load
-from run_visit_detail_postgres_etl import build_approved_concepts, run_visit_detail_end_to_end_dry_run
+from run_visit_detail_postgres_etl import (
+    approval_flag_values,
+    build_approved_concepts,
+    run_visit_detail_end_to_end_dry_run,
+)
 from run_visit_occurrence_postgres_etl import run_visit_occurrence_end_to_end_dry_run
 from shared.db_engine import database_engine
 from shared.person_constants import EARLIEST_VALID_PERSON_BIRTH_DATE
 from shared.person_identifier import normalize_person_identifier
 from shared.visit_detail_mapping import (
+    MAPPING_MODE_APPROVED,
+    MAPPING_MODE_SHADOW,
     create_visit_detail_catalog_resolver,
     describe_adapter_blockers,
     load_visit_detail_mapping_config,
+    resolve_approved_visit_detail_concepts,
+    resolve_mapping_mode,
     summarize_visit_detail_mapping_shadow,
 )
-from shared.visit_occurrence_mapping import load_visit_mapping_config
+from shared.visit_occurrence_mapping import (
+    VISIT_CONCEPT_ROLE,
+    VISIT_TYPE_CONCEPT_ROLE,
+    describe_visit_adapter_blockers,
+    load_visit_mapping_config,
+    resolve_approved_visit_concept_rules,
+)
 from shared.vocabulary import ConceptLookup, VocabularyRepository
 from transform.person_transform import OMOP_PERSON_COLUMNS
 from transform.visit_detail_transform import (
+    CARE_SITE_RULE_DEFAULT,
     CARE_SITE_RULE_NONE,
     OMOP_VISIT_DETAIL_COLUMNS,
+    care_site_level_rules,
     resolve_care_site_rule,
 )
 from transform.visit_occurrence_transform import (
-    INPATIENT_VISIT_CONCEPT_ID,
     OMOP_VISIT_OCCURRENCE_COLUMNS,
-    OUTPATIENT_VISIT_CONCEPT_ID,
+    ApprovedVisitConceptRules,
 )
 from validation.care_site_validation import OMOP_CARE_SITE_COLUMNS
 
@@ -157,12 +172,14 @@ class ChainContext:
     candidate_mode: str
     scan_limit: int
     approved_concepts: Any | None = None
+    mapping_mode: str = MAPPING_MODE_SHADOW
     selection: CandidateSelection | None = None
     scanned_candidates: int = 0
     eligible_candidates: int = 0
     concept_states: dict[str, dict[str, Any]] = field(default_factory=dict)
     adapter_blockers: dict[str, Any] = field(default_factory=dict)
     mapping_records: list[dict[str, Any]] = field(default_factory=list)
+    visit_rules: ApprovedVisitConceptRules | None = None
 
 
 @dataclass(frozen=True)
@@ -205,17 +222,20 @@ def resolve_candidate_mode(mode: str) -> str:
 
 def unit_source_column(care_site_rule: str) -> str:
     """Organization level whose reference must resolve in target CARE_SITE."""
-    if care_site_rule == "station":
-        return "oebeneid_station"
-    if care_site_rule == "department":
-        return "oebeneid_department"
+    levels = care_site_level_rules().levels_for(care_site_rule)
+    if len(levels) == 1:
+        return care_site_level_rules().source_column(levels[0])
     return "coalesce"
 
 
 def _unit_expression(attendance: Table, care_site_rule: str):
     column = unit_source_column(care_site_rule)
     if column == "coalesce":
-        return func.coalesce(attendance.c.oebeneid_station, attendance.c.oebeneid_department)
+        columns = [
+            attendance.c[care_site_level_rules().source_column(level)]
+            for level in care_site_level_rules().candidate_unit_levels
+        ]
+        return func.coalesce(*columns)
     return attendance.c[column]
 
 
@@ -501,12 +521,20 @@ def _visit_occurrence_stage(engine: Engine, context: ChainContext) -> StageOutco
             "parent_person_in_target=0; the loader refuses a person_id absent from target "
             "PERSON, load PERSON first",
         )
+    rules, rules_note = _resolve_visit_rules(engine, context)
+    if rules is None:
+        return StageOutcome(
+            VISIT_OCCURRENCE_STAGE,
+            STATUS_BLOCKED,
+            rules_note + "; pending mappings are never auto-approved",
+        )
     result = run_visit_occurrence_end_to_end_dry_run(
         engine,
         context.selection.visit_occurrence_id,
         source_schema=context.source_schema,
         batch_size=context.batch_size,
         target_schema=context.target_schema,
+        rules=rules,
     )
     load_result = result.load_result
     return StageOutcome(
@@ -515,7 +543,9 @@ def _visit_occurrence_stage(engine: Engine, context: ChainContext) -> StageOutco
         f"source_fall_records={result.source_fall_records} valid_visits={result.valid_visits} "
         f"rejected_falls={result.rejected_falls} input_rows={load_result.input_rows} "
         f"existing_id_conflicts={load_result.existing_id_conflicts} "
-        f"loaded_rows={load_result.loaded_rows} dry_run={load_result.dry_run}",
+        f"loaded_rows={load_result.loaded_rows} dry_run={load_result.dry_run} "
+        f"care_site_rule={result.care_site_rule_id} "
+        f"care_site_states={result.care_site_states} {rules_note}",
     )
 
 
@@ -536,6 +566,13 @@ def _visit_detail_stage(engine: Engine, context: ChainContext) -> StageOutcome:
             STATUS_BLOCKED,
             "missing_target_reference=" + ",".join(missing) + "; load the parent chain first",
         )
+    rules, rules_note = _resolve_visit_rules(engine, context)
+    if rules is None:
+        return StageOutcome(
+            VISIT_DETAIL_STAGE,
+            STATUS_BLOCKED,
+            rules_note + "; the parent visit cannot be classified without approved rules",
+        )
     result = run_visit_detail_end_to_end_dry_run(
         engine,
         context.selection.visit_detail_id,
@@ -544,6 +581,7 @@ def _visit_detail_stage(engine: Engine, context: ChainContext) -> StageOutcome:
         batch_size=context.batch_size,
         approved_concepts=context.approved_concepts,
         care_site_rule=context.care_site_rule,
+        visit_rules=rules,
     )
     load_result = result.load_result
     if not load_result.dry_run or load_result.loaded_rows:
@@ -625,17 +663,50 @@ def _required_columns_stage(engine: Engine, context: ChainContext) -> StageOutco
     )
 
 
-def referenced_visit_concepts(config: dict[str, Any]) -> dict[str, int]:
-    """Concept ids the shipped VISIT mapping config and the transformer put into the chain."""
-    concepts = {
-        "visit_concept_id_inpatient": INPATIENT_VISIT_CONCEPT_ID,
-        "visit_concept_id_outpatient": OUTPATIENT_VISIT_CONCEPT_ID,
-    }
+def referenced_visit_concepts(config: dict[str, Any]) -> dict[str, tuple[int, str]]:
+    """Concept ids and required domains the VISIT mapping config asks the chain to carry.
+
+    Read from the config's concept roles only; the transformer holds no concept id of its own.
+    """
+    roles = config["concept_roles"]
+    status_role = roles[VISIT_CONCEPT_ROLE]
+    referenced: dict[str, tuple[int, str]] = {}
     for entry in config.get("mappings", []):
         concept_id = entry.get("target_concept_id")
-        if isinstance(concept_id, int):
-            concepts[f"mapping_source_code_{entry.get('source_code')}"] = concept_id
-    return concepts
+        source_system = entry.get("source_system")
+        if not isinstance(concept_id, int):
+            continue
+        if source_system == status_role["source_system"]:
+            label = f"{VISIT_CONCEPT_ROLE}[{entry.get('source_code')}]"
+            domain = str(status_role["required_domain"])
+        elif source_system == roles[VISIT_TYPE_CONCEPT_ROLE]["source_system"]:
+            label = VISIT_TYPE_CONCEPT_ROLE
+            domain = str(roles[VISIT_TYPE_CONCEPT_ROLE]["required_domain"])
+        else:
+            label = f"mapping_{source_system}_{entry.get('source_code')}"
+            domain = "Visit"
+        referenced[label] = (concept_id, domain)
+    return referenced
+
+
+def _resolve_visit_rules(engine: Engine, context: ChainContext) -> tuple[Any | None, str]:
+    """Resolve approved VISIT concept rules once per run and describe the outcome for reporting."""
+    if context.visit_rules is not None:
+        return context.visit_rules, "rules_resolved"
+    try:
+        resolved = resolve_approved_visit_concept_rules(
+            engine, target_schema=context.target_schema
+        )
+    except ValueError as exc:
+        return None, f"rules_unresolved={exc}"
+    context.visit_rules = resolved.rules
+    return resolved.rules, " ".join(
+        [
+            f"approved_by={resolved.rules.approved_by}",
+            f"approved_at={resolved.rules.approved_at.isoformat()}",
+            "rules_source=local_mapping_registry",
+        ]
+    )
 
 
 def _concept_mapping_stage(engine: Engine, context: ChainContext) -> StageOutcome:
@@ -652,10 +723,10 @@ def _concept_mapping_stage(engine: Engine, context: ChainContext) -> StageOutcom
     ]
     concepts = referenced_visit_concepts(visit_config)
     lookup = ConceptLookup(VocabularyRepository(engine, schema=context.target_schema))
-    installed = lookup.lookup_by_ids(sorted(set(concepts.values())))
+    installed = lookup.lookup_by_ids(sorted({concept_id for concept_id, _ in concepts.values()}))
     today = date.today()
     unusable: list[str] = []
-    for label, concept_id in sorted(concepts.items()):
+    for label, (concept_id, required_domain) in sorted(concepts.items()):
         concept = installed.get(concept_id)
         reasons: list[str] = []
         if concept is None:
@@ -665,7 +736,7 @@ def _concept_mapping_stage(engine: Engine, context: ChainContext) -> StageOutcom
                 reasons.append("invalid_reason")
             if concept.standard_concept != "S":
                 reasons.append("not_standard")
-            if concept.domain_id != "Visit":
+            if concept.domain_id != required_domain:
                 reasons.append("wrong_domain")
             if concept.valid_start_date is None or concept.valid_end_date is None:
                 reasons.append("no_validity")
@@ -707,7 +778,7 @@ def _approval_blocker_stage(engine: Engine, context: ChainContext) -> StageOutco
     config = load_visit_detail_mapping_config()
     blockers = describe_adapter_blockers(config)
     context.adapter_blockers = dict(blockers)
-    summary = " ".join(
+    summary = f"mapping_mode={context.mapping_mode} " + " ".join(
         f"activatable={blockers['activatable']}" if key == "activatable" else f"{key}={len(value)}"
         for key, value in blockers.items()
     )
@@ -727,9 +798,12 @@ def _approval_blocker_stage(engine: Engine, context: ChainContext) -> StageOutco
             language=SHADOW_LANGUAGE,
         )
         context.adapter_blockers["shadow"] = shadow
+        mapped_total = sum(
+            int(counts.get("mapped", 0)) for counts in shadow["status_counts"].values()
+        )
         summary += (
             f" shadow_records={shadow['records']} "
-            f"shadow_mapped=0 shadow_current_concepts="
+            f"shadow_mapped={mapped_total} shadow_current_concepts="
             + ",".join(f"{key}:{value}" for key, value in shadow["current_concept_state"].items())
             + " shadow_reasons="
             + (
@@ -826,14 +900,23 @@ def run_chain_stages(
     return tuple(outcomes)
 
 
-def next_steps(outcomes: tuple[StageOutcome, ...]) -> tuple[str, ...]:
+def next_steps(
+    outcomes: tuple[StageOutcome, ...], mapping_mode: str = MAPPING_MODE_SHADOW
+) -> tuple[str, ...]:
     """Guarded command lines an operator needs before an authorized load can happen."""
     statuses = {outcome.stage: outcome.status for outcome in outcomes}
     steps = [
-        "review the aggregate report with the clinical owner; nothing in this run is approved",
-        "collect the reviewer-supplied VISIT_DETAIL concept pair as five flags "
-        "(--approved-detail-concept-id, --approved-detail-type-concept-id, --approved-by, "
-        "--approved-at, --approved-provenance); supply all five or none",
+        "review the aggregate report; this module has no write path, so nothing here was loaded "
+        + (
+            "and shadow mode supplied no concepts"
+            if mapping_mode == MAPPING_MODE_SHADOW
+            else "even though approved mode supplied the reviewed concept pair"
+        ),
+        "the VISIT_DETAIL concept pair is approved in the mapping registry (see "
+        "docs/visit_detail_concept_approval_record.md); --mapping-mode approved resolves it "
+        "from the registry, so the five --approved-* flags (--approved-detail-concept-id, "
+        "--approved-detail-type-concept-id, --approved-by, --approved-at, "
+        "--approved-provenance) are only the separate manual path and are never merged with it",
     ]
     if statuses.get(PERSON_STAGE) == STATUS_OK:
         steps.append(
@@ -848,8 +931,13 @@ def next_steps(outcomes: tuple[StageOutcome, ...]) -> tuple[str, ...]:
     if statuses.get(VISIT_DETAIL_STAGE) in {STATUS_OK, STATUS_BLOCKED}:
         steps.append(
             "python run_visit_detail_postgres_etl.py --visit-detail-id <attendance-id> "
-            "--row-limit 1 --care-site-rule station_then_department <approved concept pair "
-            "flags> --execute --authorize-single-visit-detail-load"
+            "--row-limit 1 --care-site-rule station_then_department --mapping-mode approved "
+            "--end-to-end-dry-run"
+        )
+        steps.append(
+            "python run_visit_detail_postgres_etl.py --visit-detail-id <attendance-id> "
+            "--row-limit 1 --care-site-rule station_then_department --mapping-mode approved "
+            "--execute --authorize-single-visit-detail-load"
         )
     steps.append(
         "re-run this command afterwards: every stage must still report dry_run=True here, and "
@@ -920,10 +1008,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--care-site-rule",
-        default=CARE_SITE_RULE_NONE,
+        default=CARE_SITE_RULE_DEFAULT,
         help=(
-            "Organization level for the VISIT_DETAIL care_site_id: none (default), "
-            "station, department, or station_then_department."
+            "Organization level for the VISIT_DETAIL care_site_id: station_then_department "
+            "(default, decision CS-D2), none, station, or department."
         ),
     )
     parser.add_argument(
@@ -939,6 +1027,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--approved-by", help="Reviewer identity for the concept pair.")
     parser.add_argument("--approved-at", help="ISO date of the review.")
     parser.add_argument("--approved-provenance", help="Provenance reference for the review.")
+    parser.add_argument(
+        "--mapping-mode",
+        choices=[MAPPING_MODE_SHADOW, MAPPING_MODE_APPROVED],
+        default=MAPPING_MODE_SHADOW,
+        help=(
+            "shadow (default) reads the mapping engine for reporting only and supplies no "
+            "concepts; approved resolves the reviewed concept pair from the mapping registry. "
+            "This module has no write path either way."
+        ),
+    )
     parser.add_argument(
         "--selection-file",
         help=(
@@ -966,6 +1064,18 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
         return 2
+    try:
+        mapping_mode = resolve_mapping_mode(args.mapping_mode)
+    except ValueError as exc:
+        parser.error(str(exc))
+        return 2
+    if mapping_mode == MAPPING_MODE_APPROVED and any(
+        value is not None for value in approval_flag_values(args)
+    ):
+        parser.error(
+            "--mapping-mode approved reads the approval from the mapping registry only; "
+            "the --approved-* flags are the separate manual path and are never merged into it"
+        )
     approved_concepts = build_approved_concepts(args, parser)
 
     try:
@@ -982,9 +1092,24 @@ def main() -> int:
         candidate_mode=candidate_mode,
         scan_limit=args.candidate_scan_limit,
         approved_concepts=approved_concepts,
+        mapping_mode=mapping_mode,
     )
     try:
         with database_engine(settings) as engine:
+            if mapping_mode == MAPPING_MODE_APPROVED:
+                try:
+                    resolved = resolve_approved_visit_detail_concepts(
+                        engine,
+                        target_schema=settings.target_schema,
+                    )
+                except ValueError as exc:
+                    LOGGER.error("VISIT_DETAIL approved mapping mode refused: %s", exc)
+                    return 1
+                context.approved_concepts = resolved.approvals
+                LOGGER.info(
+                    "VISIT_DETAIL approved mapping resolved: %s",
+                    json.dumps(resolved.as_report(), sort_keys=True, default=str),
+                )
             outcomes = run_chain_stages(engine, context, stages=stages)
     except (OSError, ValueError, SQLAlchemyError, pd.errors.ParserError) as exc:
         LOGGER.error("run failed before staging completed (%s)", type(exc).__name__)
@@ -1004,7 +1129,7 @@ def main() -> int:
             context.adapter_blockers.get("activatable"),
             ", ".join(context.adapter_blockers["blockers"]),
         )
-    for step in next_steps(outcomes):
+    for step in next_steps(outcomes, mapping_mode):
         LOGGER.info("next step: %s", step)
     LOGGER.info(
         "single-patient chain result: stages=%d failed=%d blocked=%d",

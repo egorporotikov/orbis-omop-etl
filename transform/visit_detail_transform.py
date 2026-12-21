@@ -18,12 +18,65 @@ CARE_SITE_RULES = (
     CARE_SITE_RULE_STATION,
     CARE_SITE_RULE_DEPARTMENT,
 )
+# Decision CS-D2 (2026-12-21): an attendance references its station first and the department
+# otherwise. The rule itself lives in mappings/care_site_mapping.json; this constant is the
+# implemented default that the configuration is checked against.
+CARE_SITE_RULE_DEFAULT = CARE_SITE_RULE_STATION_THEN_DEPARTMENT
 CARE_SITE_ORG_COLUMNS = ("oebeneid_station", "oebeneid_department")
 CARE_SITE_UNIT_OFF = "rule_off"
 CARE_SITE_UNIT_STATION = "station"
 CARE_SITE_UNIT_DEPARTMENT = "department"
 CARE_SITE_UNIT_ABSENT = "unit_absent"
-CARE_SITE_UNIT_UNUSABLE = "unit_unusable"
+# CS-D3 (2026-12-21): a negative orga id is a placeholder for "no unit" and is reported as its own
+# data-quality cause; an id that is no valid OMOP integer is a different defect and reported apart.
+CARE_SITE_UNIT_NEGATIVE_PLACEHOLDER = "negative_unit_placeholder"
+CARE_SITE_UNIT_OUT_OF_RANGE = "unit_out_of_range"
+
+_CARE_SITE_LEVEL_COLUMNS = {
+    "station": "oebeneid_station",
+    "department": "oebeneid_department",
+}
+_CARE_SITE_LEVEL_RULES: Any = None
+
+
+def care_site_level_rules() -> Any:
+    """Return the central CARE_SITE level rules, checked against the shipped constants.
+
+    The rule order and the source columns come from ``mappings/care_site_mapping.json``; the module
+    constants stay for callers and error messages, and a mismatch between the two is a configuration
+    drift, never a silent choice.
+    """
+    global _CARE_SITE_LEVEL_RULES
+    if _CARE_SITE_LEVEL_RULES is None:
+        from shared.care_site_mapping import build_care_site_level_rules, load_care_site_mapping_config
+
+        rules = build_care_site_level_rules(load_care_site_mapping_config())
+        if set(rules.rule_names) != set(CARE_SITE_RULES):
+            raise ValueError(
+                "CARE_SITE level rules drifted: "
+                + ", ".join(sorted(set(rules.rule_names) ^ set(CARE_SITE_RULES)))
+            )
+        if rules.default_rule != CARE_SITE_RULE_DEFAULT:
+            raise ValueError(
+                "CARE_SITE default rule drifted from the implemented default; a level decision "
+                "must change both places deliberately"
+            )
+        outside = sorted(set(rules.in_scope_levels) - set(_CARE_SITE_LEVEL_COLUMNS))
+        if outside:
+            raise ValueError(
+                "CARE_SITE levels without an extracted source column: " + ", ".join(outside)
+            )
+        drifted = sorted(
+            level
+            for level, column in _CARE_SITE_LEVEL_COLUMNS.items()
+            if level in rules.source_columns and rules.source_columns[level] != column
+        )
+        if drifted:
+            raise ValueError(
+                "CARE_SITE level source columns drifted: " + ", ".join(drifted)
+            )
+        _CARE_SITE_LEVEL_RULES = rules
+    return _CARE_SITE_LEVEL_RULES
 
 
 OMOP_VISIT_DETAIL_COLUMNS = (
@@ -119,8 +172,11 @@ def _source_text(value: Any) -> str | None:
 
 
 def resolve_care_site_rule(rule: str | None) -> str:
-    """Validate a CARE_SITE level rule; an unknown rule is never guessed."""
-    resolved = CARE_SITE_RULE_NONE if rule is None else str(rule).strip().lower()
+    """Validate a CARE_SITE level rule; an unknown rule is never guessed.
+
+    ``None`` selects the implemented default, which is decision CS-D2 (station, else department).
+    """
+    resolved = CARE_SITE_RULE_DEFAULT if rule is None else str(rule).strip().lower()
     if resolved not in CARE_SITE_RULES:
         raise ValueError(
             "Unknown care_site rule: " + resolved + ". Allowed: "
@@ -133,33 +189,42 @@ def _resolve_care_site_id(
     station_id: int | None,
     department_id: int | None,
     rule: str,
+    level_rules: Any = None,
 ) -> tuple[object, str]:
-    """Return the care_site_id candidate plus an aggregate-safe unit label."""
+    """Return the care_site_id candidate plus an aggregate-safe unit label.
+
+    The level order comes from the central CARE_SITE configuration; the identity mapping is a
+    primary-key copy, so no concept is looked up here.
+    """
     if rule == CARE_SITE_RULE_NONE:
         return pd.NA, CARE_SITE_UNIT_OFF
-    candidates: list[tuple[int | None, str]] = []
-    if rule in {CARE_SITE_RULE_STATION, CARE_SITE_RULE_STATION_THEN_DEPARTMENT}:
-        candidates.append((station_id, CARE_SITE_UNIT_STATION))
-    if rule in {CARE_SITE_RULE_DEPARTMENT, CARE_SITE_RULE_STATION_THEN_DEPARTMENT}:
-        candidates.append((department_id, CARE_SITE_UNIT_DEPARTMENT))
-    for unit_id, unit_label in candidates:
+    rules = level_rules if level_rules is not None else care_site_level_rules()
+    ids_by_level = {"station": station_id, "department": department_id}
+    for level in rules.levels_for(rule):
+        unit_id = ids_by_level.get(level)
         if unit_id is None:
             continue
-        if not is_omop_integer(unit_id) or unit_id < 0:
-            return pd.NA, CARE_SITE_UNIT_UNUSABLE
-        return unit_id, unit_label
+        if rules.reject_negative_ids and isinstance(unit_id, (int, float)) and unit_id < 0:
+            # Decision CS-D2/CS-D3: a negative organization id is a source placeholder for "no unit".
+            # It is reported as its own data-quality cause so the placeholder never disappears into a
+            # generic unusable bucket, and it stays null instead of being resolved to a real unit.
+            return pd.NA, CARE_SITE_UNIT_NEGATIVE_PLACEHOLDER
+        if not is_omop_integer(unit_id):
+            return pd.NA, CARE_SITE_UNIT_OUT_OF_RANGE
+        return unit_id, level
     return pd.NA, CARE_SITE_UNIT_ABSENT
 
 
 def transform_visit_detail_candidates(
     source_records: pd.DataFrame,
-    care_site_rule: str | None = CARE_SITE_RULE_NONE,
+    care_site_rule: str | None = None,
+    level_rules: Any = None,
 ) -> pd.DataFrame:
     """Map each source attendance row to a 19-column candidate plus private metadata.
 
-    ``care_site_rule`` selects the organization level that fills ``care_site_id``.
-    It defaults to ``none``, which keeps the column null, and an unresolvable unit
-    stays null instead of inventing a reference.
+    ``care_site_rule`` selects the organization level that fills ``care_site_id``. It defaults to the
+    implemented default (decision CS-D2: station, else department); ``none`` keeps the column null and
+    an unresolvable unit stays null instead of inventing a reference.
     """
     resolved_rule = resolve_care_site_rule(care_site_rule)
     missing = sorted(set(VISIT_DETAIL_SOURCE_COLUMNS) - set(source_records.columns))
@@ -193,6 +258,7 @@ def transform_visit_detail_candidates(
             station_id,
             department_id,
             resolved_rule,
+            level_rules,
         )
 
         candidates.append(

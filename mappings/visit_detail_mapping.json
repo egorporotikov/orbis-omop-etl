@@ -13,7 +13,7 @@
         "input_code_field": "dbuid",
         "mapping_code_field": "dbuid",
         "target_domain": "Visit",
-        "provenance": "Confirmed by the project user on 2026-12-18: ORBIS.fall_aufenthalt.movementtype is bound to catalog 12511 and stores catalog dbuid codes, with dbuid as both the input key and the reviewed local-mapping key; docs/README_technical.md section 'VISIT_DETAIL movementtype binding recorded, 2026-12-18' records that decision. Supported by read-only PostgreSQL aggregate analysis re-measured 2026-12-18: catalog 12511 holds 8 entries, dbuid carries the numeric codes (12512, 12513, 12514, 12515, 12516, 12517, 157114, 157115), lid carries the enum names (VACATIONEND, OUTPATIENTVISITINGDAY, RELOCATION, DISCHARGE, ADMISSION, VACATIONBEGIN, ATTENDANCE, ABSENCE) and cc is null in every row; 19,097,135 of 19,097,135 non-null movementtype rows (100%) and 4 of 4 distinct codes resolve through dbuid and 0% through lid or cc, and exactly 1 catalog matches the observed codes through dbuid in v_catalog_lang and in catalogdef alike, so this correspondence is catalog-identifying rather than the 43-way ambiguity measured for catalog 85656. The 2026-12-17 comparison in docs/README_technical.md found the same 100% dbuid and 0% lid correspondence. Because dbuid is both the input and the local-mapping key, the documented candidate entries keyed by source_code 157114 need no re-keying. The confirmation covers the field-to-catalog relationship and the key semantics only: it is not clinical approval, no target concept is approved here, pending_target_candidates deliberately keep target_concept_id null, and no clinical reviewer identity exists. run_orbis_catalog_discovery.py still reports this field as pending_review with ambiguity_status ambiguous and confidence none, because automated discovery accepts only a structured in-database column declaration as verification evidence and this confirmation came from the project user rather than from schema metadata.",
+        "provenance": "Confirmed by the project user on 2026-12-18: ORBIS.fall_aufenthalt.movementtype is bound to catalog 12511 and stores catalog dbuid codes, with dbuid as both the input key and the reviewed local-mapping key; docs/README_technical.md section 'VISIT_DETAIL movementtype binding recorded, 2026-12-18' records that decision. Supported by read-only PostgreSQL aggregate analysis re-measured 2026-12-18: catalog 12511 holds 8 entries, dbuid carries the numeric codes (12512, 12513, 12514, 12515, 12516, 12517, 157114, 157115), lid carries the enum names (VACATIONEND, OUTPATIENTVISITINGDAY, RELOCATION, DISCHARGE, ADMISSION, VACATIONBEGIN, ATTENDANCE, ABSENCE) and cc is null in every row; 19,097,135 of 19,097,135 non-null movementtype rows (100%) and 4 of 4 distinct codes resolve through dbuid and 0% through lid or cc, and exactly 1 catalog matches the observed codes through dbuid in v_catalog_lang and in catalogdef alike, so this correspondence is catalog-identifying rather than the 43-way ambiguity measured for catalog 85656. The 2026-12-17 comparison in docs/README_technical.md found the same 100% dbuid and 0% lid correspondence. Because dbuid is both the input and the local-mapping key, the documented candidate entries keyed by source_code 157114 need no re-keying. The confirmation covers the field-to-catalog relationship and the key semantics only: it is not clinical approval, no target concept is approved here, the movementtype mapping record added on 2026-12-21 stays approval_status pending with no reviewer identity, and no clinical reviewer identity exists. run_orbis_catalog_discovery.py still reports this field as pending_review with ambiguity_status ambiguous and confidence none, because automated discovery accepts only a structured in-database column declaration as verification evidence and this confirmation came from the project user rather than from schema metadata.",
         "evidence": {
           "measured_on": "2026-12-18",
           "transaction_read_only": true,
@@ -104,7 +104,24 @@
       "vocabulary_id": "Type Concept",
       "domain_id": "Type Concept",
       "standard_concept": "S",
-      "vocabulary_version": "UNVERIFIED"
+      "vocabulary_version": "Type Concept 20260202",
+      "measured_on": "2026-12-21",
+      "installed_vocabulary_version_measured": "Type Concept 20260202",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "Pinned to the read-only measured installed version on explicit project-user instruction on 2026-12-21, on the basis of the VocabularyRepository measurement of the same day. This pins the vocabulary version only: it is not a clinical approval, changes no approval_status, and creates no reviewed_by or reviewed_at. tests/test_catalog_binding_consolidation.py requires this pinned value and requires the VISIT_OCCURRENCE concepts to stay UNVERIFIED."
+    },
+    {
+      "concept_id": 9201,
+      "concept_name": "Inpatient Visit",
+      "vocabulary_id": "Visit",
+      "domain_id": "Visit",
+      "standard_concept": "S",
+      "vocabulary_version": "Visit 20211216",
+      "measured_on": "2026-12-21",
+      "installed_vocabulary_version_measured": "Visit 20211216",
+      "measurement": "Read-only re-measurement against the target vocabulary schema on 2026-12-21 through shared/vocabulary/vocabulary_repository.VocabularyRepository (SET TRANSACTION READ ONLY): concept 9201 exists as Inpatient Visit, vocabulary_id Visit, domain_id Visit, standard_concept S, invalid_reason null, valid 1970-01-01..2099-12-31, and the installed Visit vocabulary version is exactly 'Visit 20211216'. run_vocabulary_validation.py reported checked=5 found=5 missing=0 valid=5 on the same day.",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "Pinned to the read-only measured installed version on explicit project-user instruction on 2026-12-21. This pins the vocabulary version only: it is not a clinical approval, changes no approval_status, and creates no reviewed_by or reviewed_at. tests/test_catalog_binding_consolidation.py requires this pinned value and requires the VISIT_OCCURRENCE concepts to stay UNVERIFIED."
     }
   ],
   "mappings": [
@@ -112,25 +129,41 @@
       "source_system": "ORBIS.visit_detail.visit_detail_type_concept",
       "source_code": "attendance",
       "target_concept_id": 32817,
-      "approval_status": "pending",
-      "provenance": "Candidate for visit_detail_type_concept_id only. docs/visit_detail_mapping_specification_v1.md section 7 states that no approved provenance/type concept is identified for VISIT_DETAIL and that another table's type concept must not be reused without approval; this entry is the review request for exactly that reuse decision, not an approval. 32817 (EHR) is already the implemented visit_type_concept_id of the VISIT_OCCURRENCE transformer and was verified read-only on 2026-12-18 as installed, standard, in the Type Concept domain, valid 2020-08-20..2099-12-31, in the installed vocabulary 'Type Concept 20260202'. No clinical reviewer has approved it, no reviewed_by or reviewed_at exists, and the configured vocabulary_version deliberately stays UNVERIFIED until a reviewer pins it. Consolidated 2026-12-18: the proposal is recorded as record VD-APPR-2026-12-18 in approval_proposal and docs/visit_detail_concept_approval_record.md, where the reviewer is also offered the narrower provenance concepts 32828 (EHR episode record) and 32827 (EHR encounter record), because 32817 subsumes 23 narrower standard Type Concepts.",
-      "vocabulary_version": "UNVERIFIED"
+      "approval_status": "approved",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "reviewed_as": "project user, states they hold authority to approve these mappings",
+      "decision_reference": "VD-APPR-2026-12-18 option A, docs/visit_detail_concept_approval_record.md section 9",
+      "approved_scope": "normal inpatient attendance intervals only: ORBIS.fall_aufenthalt rows with movementtype = 157114 AND staytypeid = 11",
+      "approved_limitation": "9201 is a general inpatient concept; the actual ward is represented through CARE_SITE; do not infer ICU or isolation",
+      "provenance": "Candidate for visit_detail_type_concept_id only. docs/visit_detail_mapping_specification_v1.md section 7 states that no approved provenance/type concept is identified for VISIT_DETAIL and that another table's type concept must not be reused without approval; this entry is the review request for exactly that reuse decision, not an approval. 32817 (EHR) is already the implemented visit_type_concept_id of the VISIT_OCCURRENCE transformer and was verified read-only on 2026-12-18 as installed, standard, in the Type Concept domain, valid 2020-08-20..2099-12-31, in the installed vocabulary 'Type Concept 20260202'. At that date no clinical reviewer had approved it, no reviewed_by or reviewed_at existed, and the configured vocabulary_version stayed UNVERIFIED until a reviewer pinned it. Consolidated 2026-12-18: the proposal is recorded as record VD-APPR-2026-12-18 in approval_proposal and docs/visit_detail_concept_approval_record.md, where the reviewer is also offered the narrower provenance concepts 32828 (EHR episode record) and 32827 (EHR encounter record), because 32817 subsumes 23 narrower standard Type Concepts. Implemented 2026-12-21: the project user authorised implementing this candidate and re-confirmed 32817 for visit_detail_type_concept_id, and the installed vocabulary was re-measured read-only as 'Type Concept 20260202' with 32817 standard, domain Type Concept, invalid_reason null, valid 2020-08-20..2099-12-31. That authorisation was to record the candidate as a pending registry entry, not a clinical approval; its vocabulary_version was pinned the same day by explicit project-user instruction, which is a version reference, not an approval. APPROVED 2026-12-21: Egor Porotikov, as project user stating they hold approval authority, signed decision A in docs/visit_detail_concept_approval_record.md section 9 and approved 32817 for visit_detail_type_concept_id, for normal inpatient attendance intervals only (movementtype = 157114 and staytypeid = 11). This record is therefore approval_status approved with reviewed_by and reviewed_at; every earlier statement in this provenance chain describes the state before that signature and is kept unedited as the audit trail. The reviewer explicitly declined the narrower 32828 and 32827 alternatives by choosing option A.",
+      "vocabulary_version": "Type Concept 20260202",
+      "measured_on": "2026-12-21",
+      "installed_vocabulary_version_measured": "Type Concept 20260202",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "Pinned to the read-only measured installed version on explicit project-user instruction on 2026-12-21, after shared/vocabulary/vocabulary_repository.VocabularyRepository reported the installed Type Concept vocabulary as exactly 'Type Concept 20260202'. This cleared only the vocabulary_version_unverified blocker: at the moment of pinning the record was still approval_status pending with no reviewed_by or reviewed_at, and the adapter still refused it on mapping_not_approved and reviewer_identity_missing. A vocabulary-version pin is not a clinical approval; the signature of 2026-12-21 recorded on this record is the approval."
+    },
+    {
+      "source_system": "ORBIS.fall_aufenthalt.movementtype",
+      "source_code": "157114",
+      "source_catalog_id": 12511,
+      "target_concept_id": 9201,
+      "approval_status": "approved",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-21",
+      "reviewed_as": "project user, states they hold authority to approve these mappings",
+      "decision_reference": "VD-APPR-2026-12-18 option A, docs/visit_detail_concept_approval_record.md section 9",
+      "approved_scope": "normal inpatient attendance intervals only: ORBIS.fall_aufenthalt rows with movementtype = 157114 AND staytypeid = 11",
+      "approved_limitation": "9201 is a general inpatient concept; the actual ward is represented through CARE_SITE; do not infer ICU or isolation",
+      "provenance": "User-confirmed technical candidate for visit_detail_concept_id, recorded as a registry entry on 2026-12-21 by explicit project-user authorization to implement the mapping configuration; this is not clinical approval and the record deliberately stays pending. Scope: the ORBIS.fall_aufenthalt rows the VISIT_DETAIL extractor selects, movementtype = 157114 with staytypeid = 11, i.e. station-qualified sub-intervals of one completed inpatient fall. Resolver key evidence, re-measured read-only on 2026-12-21 through shared/vocabulary/orbis_catalog.OrbisCatalogResolver over orbis.v_catalog_lang with SET TRANSACTION READ ONLY: the verified dbuid/dbuid binding resolves 157114 to exactly one catalog 12511 entry (dbuid 157114, lid ATTENDANCE, cc null, shorttext 'Anwesenheit'), so the registry key of this record is the catalog dbuid 157114 and needs no re-keying. Target evidence, re-measured read-only on the same day against the installed vocabulary: 9201 Inpatient Visit exists as a standard concept (S) in domain Visit, invalid_reason null, valid 1970-01-01..2099-12-31, installed vocabulary 'Visit 20211216'; concept_ancestor holds the 9201 self row, so reusing 9201 satisfies the OMOP rule that the detail concept be a descendant of the parent visit concept, and the ETL Conventions permit setting the detail concepts to 9201 or its children for exactly this EHR pattern. Why it could not load before the signature: no named reviewer had signed this pair, so reviewed_by and reviewed_at did not exist here and approval_status stayed pending; the shared engine reported this record as local_mapping_pending_review and the approval adapter stayed activatable=false. Its vocabulary_version was pinned to the measured installed version 'Visit 20211216' on 2026-12-21 by explicit project-user instruction, which is a version reference and not an approval. APPROVED 2026-12-21: Egor Porotikov, as project user stating they hold approval authority, signed decision A in docs/visit_detail_concept_approval_record.md section 9 (record VD-APPR-2026-12-18) and approved 9201 for visit_detail_concept_id, for normal inpatient attendance intervals only (movementtype = 157114 and staytypeid = 11). The reviewer weighed the documented limitation and stated it explicitly: 9201 is a general inpatient concept, the actual ward is represented through CARE_SITE, and ICU or isolation must not be inferred from it; this record must therefore never be narrowed to 32760, 32037, 8971 or 581384 without a new decision. Every earlier statement in this provenance chain describes the state before that signature and is kept unedited as the audit trail.",
+      "vocabulary_version": "Visit 20211216",
+      "measured_on": "2026-12-21",
+      "installed_vocabulary_version_measured": "Visit 20211216",
+      "version_pinned_on": "2026-12-21",
+      "version_pinning_basis": "Pinned to the read-only measured installed version on explicit project-user instruction on 2026-12-21, after shared/vocabulary/vocabulary_repository.VocabularyRepository reported the installed Visit vocabulary as exactly 'Visit 20211216'. This cleared only the vocabulary_version_unverified blocker: at the moment of pinning the record was still approval_status pending with no reviewed_by or reviewed_at, and the adapter still refused it on mapping_not_approved and reviewer_identity_missing. A vocabulary-version pin is not a clinical approval; the signature of 2026-12-21 recorded on this record is the approval."
     }
   ],
   "pending_target_candidates": [
-    {
-      "source_field": "ORBIS.fall_aufenthalt.movementtype",
-      "source_code": "157114",
-      "target_field": "visit_detail_concept_id",
-      "target_domain": "Visit",
-      "candidate_catalog_id": 12511,
-      "input_code_field": "dbuid",
-      "mapping_key": null,
-      "target_concept_id": null,
-      "approval_status": "pending",
-      "provenance": "157114 is the movementtype value the VISIT_DETAIL extractor already selects for the prototype scope; it is recorded here as an observed source code with no target. No OMOP Visit concept is asserted, because choosing one is the open clinical question F1 and no target concept may be invented. Consolidated 2026-12-18: a technical proposal for 9201 (Inpatient Visit) is documented in approval_proposal (record VD-APPR-2026-12-18) and in docs/visit_detail_concept_approval_record.md together with the CDM basis, the installed-vocabulary validation and the measured row semantics. That proposal is unsigned, so this entry keeps target_concept_id null and stays pending; the proposal block is not read by the resolver and must not be treated as a mapping.",
-      "vocabulary_version": "UNVERIFIED"
-    },
     {
       "source_field": "ORBIS.fall_aufenthalt.staytypeid",
       "source_code": "11",
@@ -141,7 +174,7 @@
       "mapping_key": null,
       "target_concept_id": null,
       "approval_status": "pending",
-      "provenance": "11 is the staytypeid value the VISIT_DETAIL extractor already selects for the prototype scope and catalog 85656 labels it Stationaer, but no OMOP Visit concept is asserted: docs/visit_detail_mapping_specification_v1.md section 7 requires a valid Visit-domain concept with an approved parent/child hierarchy, and the staytypeid column is not bound to a catalog. The catalog label is not a concept ID and its numeric value must never be copied into an OMOP concept field.",
+      "provenance": "11 is the staytypeid value the VISIT_DETAIL extractor already selects for the prototype scope and catalog 85656 labels it Stationaer, but no OMOP Visit concept is asserted here: docs/visit_detail_mapping_specification_v1.md section 7 requires a valid Visit-domain concept with an approved parent/child hierarchy, and the staytypeid column is not bound to a catalog. The catalog label is not a concept ID and its numeric value must never be copied into an OMOP concept field. Updated 2026-12-21 after decision A: the reviewer approved the scope movementtype = 157114 AND staytypeid = 11, so the concept pair 9201 / 32817 now applies to rows carrying this value through the movementtype role, and this entry is NOT an open concept question. What stays open, and is the only reason this row remains pending, is the catalog field binding: the staytypeid column is not confirmed by the source owner as bound to catalog 85656, and 85656 is already bound to ORBIS.fall_status.fallstatus. This entry must not be given a target concept: the contract rejects a target on a pending candidate, and promoting it would decide a catalog-binding question the reviewer did not decide.",
       "vocabulary_version": "UNVERIFIED"
     }
   ],
@@ -164,14 +197,20 @@
   "approval_proposal": {
     "record_id": "VD-APPR-2026-12-18",
     "document": "docs/visit_detail_concept_approval_record.md",
-    "status": "pending_clinical_approval",
+    "status": "approved_decision_a",
     "applied_to_transformation": false,
+    "applied_to_transformation_note": "Still false, and it must stay false: this block is documentation and the shared engine never reads it. The approved concepts reach a load only through validation/visit_detail_validation.ApprovedVisitDetailConcepts, which the runner builds either from the five manual --approved-* flags or from the registry in --mapping-mode approved. Turning this flag true would mean the resolver had been wired into the transformation, which the mapping discipline forbids.",
     "consumed_by_resolver": false,
-    "decided_by": null,
-    "decided_at": null,
-    "decision": null,
+    "decided_by": "Egor Porotikov",
+    "decided_at": "2026-12-21",
+    "decision": "A",
+    "decision_text": "Approve 9201 for visit_detail_concept_id and 32817 for visit_detail_type_concept_id, for normal inpatient attendance intervals only (movementtype = 157114 and staytypeid = 11). The narrower 32828 and 32827 alternatives were not taken.",
+    "reviewer_stated_authority": "the reviewer states they have authority to approve these mappings; stated to the ETL side on 2026-12-21, no separate appointment document is held in this repository",
+    "approved_limitation": "9201 is a general inpatient concept; the actual ward is represented through CARE_SITE; do not infer ICU or isolation. visit_detail_concept_id must not be narrowed to 32760, 32037, 8971 or 581384 without a new decision.",
+    "not_a_write_authorization": "approving this concept pair does not authorize any write; the first VISIT_DETAIL write still requires --execute plus --authorize-single-visit-detail-load plus exactly one --visit-detail-id with --row-limit 1 against an existing parent visit",
     "measured_on": "2026-12-18",
-    "provenance": "Technical readiness record prepared without any clinical decision. The project user supplied 9201 and 32817 as technical candidates on 2026-12-18; this block documents that proposal together with the read-only evidence for and against it. It is deliberately outside source_fields, mappings, pending_target_candidates and concept_roles, which are the only keys the shared engine reads, so it cannot resolve, activate or approve anything. Approval requires a named reviewer to sign docs/visit_detail_concept_approval_record.md and then to add the reviewed mapping entries themselves; this file stays pending until that happens.",
+    "decided_on_document": "docs/visit_detail_concept_approval_record.md section 9",
+    "provenance": "Technical readiness record prepared without any clinical decision. The project user supplied 9201 and 32817 as technical candidates on 2026-12-18; this block documented that proposal together with the read-only evidence for and against it. It is deliberately outside source_fields, mappings, pending_target_candidates and concept_roles, which are the only keys the shared engine reads, so it cannot resolve, activate or approve anything. DECIDED 2026-12-21: Egor Porotikov signed decision A in docs/visit_detail_concept_approval_record.md section 9, stating they hold approval authority, and applied the approval fields to the two mapping records themselves; the decision lives in those records, and this block is the machine-readable copy of the dossier's decision fields only.",
     "source_scope": {
       "ORBIS.fall_aufenthalt.movementtype": "157114",
       "ORBIS.fall_aufenthalt.staytypeid": "11",
@@ -189,8 +228,8 @@
         "valid_end_date": "2099-12-31",
         "vocabulary_id": "Visit",
         "installed_vocabulary_version_measured": "Visit 20211216",
-        "config_vocabulary_version": "UNVERIFIED",
-        "config_vocabulary_version_note": "Deliberately unchanged; pinning a vocabulary version is a reviewer action and was not performed here.",
+        "config_vocabulary_version": "Visit 20211216",
+        "config_vocabulary_version_note": "Pinned to the measured installed version on 2026-12-21 by explicit project-user instruction (see implementation_record_2026_12_21.version_pinning_2026_12_21). This proposal block is inert documentation and is never read by the engine; the pin itself lives on the mapping record and the target concept. It is a version reference, not a clinical approval, and this proposal still carries decided_by, decided_at and decision as null.",
         "cdm_basis": "OMOP CDM v5.4 VISIT_DETAIL: visit_detail_concept_id must be a standard concept in the Visit domain. The User Guide requires the detail concept to be a descendant of the parent visit concept, and the ETL Conventions state for exactly this EHR pattern that 'it is also possible to use the Vocabulary to distinguish Visit Details from a Visit Occurrence by setting the VISIT_CONCEPT_ID to 9201 and the VISIT_DETAIL_CONCEPT_IDs either to 9201 or its children'. Installed concept_ancestor contains the self row for 9201 (ancestor = descendant = 9201), so reusing 9201 satisfies the descendant rule.",
         "vocabulary_hierarchy_measured": {
           "ancestors_of_9201": 0,
@@ -215,7 +254,7 @@
         ],
         "known_limitation": "9201 repeats the parent VISIT_OCCURRENCE concept, so it carries no information beyond the parent visit. The distinguishing content of a detail row (station, department, interval) is carried by care_site_id, visit_detail_source_value and the interval itself, not by this concept. This is the reason the proposal stays a clinical decision instead of a technical one.",
         "technical_verdict": "permitted_and_validated_in_the_installed_vocabulary",
-        "clinical_verdict": "pending_clinical_approval"
+        "clinical_verdict": "approved_by_Egor_Porotikov_2026-12-21_decision_A"
       },
       {
         "target_field": "visit_detail_type_concept_id",
@@ -228,8 +267,8 @@
         "valid_end_date": "2099-12-31",
         "vocabulary_id": "Type Concept",
         "installed_vocabulary_version_measured": "Type Concept 20260202",
-        "config_vocabulary_version": "UNVERIFIED",
-        "config_vocabulary_version_note": "Deliberately unchanged; pinning a vocabulary version is a reviewer action and was not performed here.",
+        "config_vocabulary_version": "Type Concept 20260202",
+        "config_vocabulary_version_note": "Pinned to the measured installed version on 2026-12-21 by explicit project-user instruction (see implementation_record_2026_12_21.version_pinning_2026_12_21). This proposal block is inert documentation and is never read by the engine; the pin itself lives on the mapping record and the target concept. It is a version reference, not a clinical approval, and this proposal still carries decided_by, decided_at and decision as null.",
         "cdm_basis": "The *_type_concept_id fields record the provenance of the record, and the accepted concepts are standard Type Concept concepts. The ORBIS KIS extract is an electronic health record of a hospital, which is the documented meaning of 32817 (EHR) in the OHDSI Type Concept vocabulary.",
         "vocabulary_hierarchy_measured": {
           "standard_narrower_type_concepts": 23,
@@ -254,7 +293,7 @@
         ],
         "known_limitation": "32817 is the generic provenance concept and subsumes 23 narrower ones, so it is correct but not maximally specific.",
         "technical_verdict": "permitted_and_validated_in_the_installed_vocabulary",
-        "clinical_verdict": "pending_clinical_approval"
+        "clinical_verdict": "approved_by_Egor_Porotikov_2026-12-21_decision_A"
       }
     ],
     "source_semantics_measured": {
@@ -291,19 +330,52 @@
       },
       "reading": "The rows are an ordered, non-overlapping chain of station-qualified intervals that subdivide exactly one inpatient stay. They are not separate clinical encounters and they are not parallel administrative records, which is the CDM's own illustration of VISIT_DETAIL for EHR data."
     },
-    "not_applied_because": [
-      "visit_detail_concept_id:local_mapping_missing",
-      "visit_detail_type_concept_id:mapping_not_approved",
-      "visit_detail_type_concept_id:reviewer_identity_missing",
-      "visit_detail_type_concept_id:vocabulary_version_unverified"
+    "implementation_record_2026_12_21": {
+      "authorized_by": "project user, explicit authorization to implement the mapping configuration",
+      "recorded_on": "2026-12-21",
+      "changed": [
+        "target_concepts gained 9201 (Inpatient Visit, domain Visit, standard S) beside the existing 32817.",
+        "mappings gained source_system ORBIS.fall_aufenthalt.movementtype source_code 157114 source_catalog_id 12511 target_concept_id 9201 with approval_status pending.",
+        "pending_target_candidates lost the movementtype 157114 row, because that code now has a registry record with an explicit target and the candidate form is reserved for source codes with no target at all; staytypeid 11 keeps its null-target candidate row unchanged.",
+        "Both mapping records carry the 2026-12-21 read-only measurements (Visit 20211216, Type Concept 20260202) as installed_vocabulary_version_measured evidence.",
+        "vocabulary_version was pinned on both mapping records and on both target concepts to the measured installed versions, in a separate follow-up decision of the same day recorded in version_pinning_2026_12_21."
+      ],
+      "deliberately_unchanged": [
+        "approval_status stays pending on both records; the project-user authorization is an authorization to record the candidates, not a clinical approval, and nothing in the repository may convert it into one.",
+        "reviewed_by and reviewed_at were not added to either record; no reviewer identity or date was invented, and tests/test_catalog_binding_consolidation.py requires reviewed_by to stay absent from every VISIT_DETAIL mapping.",
+        "approval_status approved exists zero times in this file, so the approval adapter and the loader gate stay closed.",
+        "the staytypeid binding stays pending, so staytypeid still resolves to nothing.",
+        "the VISIT_OCCURRENCE concepts keep vocabulary_version UNVERIFIED; only the VISIT_DETAIL versions were pinned, and tests/test_catalog_binding_consolidation.py asserts both sides."
+      ],
+      "version_pinning_2026_12_21": {
+        "decided_on": "2026-12-21",
+        "instructed_by": "project user, explicit instruction to pin both measured vocabulary versions",
+        "pinned": {
+          "visit_detail_concept_id mapping record and concept 9201": "Visit 20211216",
+          "visit_detail_type_concept_id mapping record and concept 32817": "Type Concept 20260202"
+        },
+        "basis": "Both strings are the exact values shared/vocabulary/vocabulary_repository.VocabularyRepository reported read-only against the target schema on 2026-12-21, so the pin points at the vocabulary actually installed rather than at an assumed release.",
+        "what_it_clears": "Only the two vocabulary_version_unverified adapter blockers, taking the blocker count from six to four.",
+        "what_it_does_not_do": "It is not a clinical approval and not a reviewer signature. approval_status stays pending, reviewed_by and reviewed_at still do not exist, the dossier signature block is still empty, and the adapter still refuses both roles on mapping_not_approved and reviewer_identity_missing. The version pin travels on the pending records, so it grants nothing on its own.",
+        "invariant_updated": "tests/test_catalog_binding_consolidation.py was changed from requiring UNVERIFIED on every configured target concept to requiring these two pinned values for VISIT_DETAIL and UNVERIFIED for the three VISIT_OCCURRENCE concepts."
+      },
+      "observable_effect": "The shared engine now reaches the registry for movementtype instead of stopping at reviewed_local_mapping_not_found, and reports local_mapping_pending_review; the approval adapter moved from four blockers to six when the records were added, and back to four when the versions were pinned. All four remaining blockers are reviewer signature actions rather than missing configuration.",
+      "measured": "run_vocabulary_validation.py: checked=5 found=5 missing=0 valid=5. Read-only VocabularyRepository: Visit = 'Visit 20211216', Type Concept = 'Type Concept 20260202'. Read-only OrbisCatalogResolver: movementtype 157114 resolves through catalog 12511 on dbuid to exactly one entry (lid ATTENDANCE, shorttext Anwesenheit)."
+    },
+    "not_applied_because": [],
+    "applied_on": "2026-12-21",
+    "applied_by": "Egor Porotikov, decision A, docs/visit_detail_concept_approval_record.md section 9",
+    "adapter_state_after_decision": "activatable true, blocker list empty; measured with shared/visit_detail_mapping.describe_adapter_blockers",
+    "still_open_after_decision": [
+      "the staytypeid to catalog 85656 field binding is still pending source-owner confirmation and 85656 is already bound to fallstatus; the engine still reports staytypeid catalog_field_binding_pending_review. The reviewer approved the scope movementtype = 157114 AND staytypeid = 11, which is exactly what the extractor and validator already enforce, so no mapping record was added for staytypeid and its pending_target_candidates entry is unchanged; promoting it would be a new decision about a catalog binding, not part of decision A.",
+      "no data-quality rule exists yet for the 2 of 1387 sampled rows with a far-future sentinel ende date; null ende is already rejected. This must be settled before any bulk run.",
+      "no VISIT_DETAIL row has been written. Approving a concept pair is not a write authorization; the first write follows the controlled single-record procedure in the dossier section 8."
     ],
     "reviewer_action_required": [
-      "Sign docs/visit_detail_concept_approval_record.md with a real reviewer identity and ISO date, or reject the proposal.",
-      "Add the reviewed mapping entry for source_system ORBIS.fall_aufenthalt.movementtype source_code 157114 to visit_detail_concept_id, and add the proposed concept to target_concepts, only if the decision is to approve.",
-      "Set approval_status approved with reviewed_by, reviewed_at and provenance on both concept roles.",
-      "Pin vocabulary_version to the measured installed versions, or to whatever version the reviewer is accountable for.",
-      "Decide whether visit_detail_type_concept_id stays the generic 32817 or becomes 32828 or 32827.",
-      "Confirm the outstanding staytypeid to catalog 85656 source-owner question, which is separate from this concept decision."
+      "None outstanding for decision A. The signature, the reviewed_by / reviewed_at fields and the vocabulary-version confirmation were all supplied on 2026-12-21.",
+      "If the reviewer later wants a narrower provenance concept, 32828 (EHR episode record) or 32827 (EHR encounter record) requires a new decision recorded on the type-concept record itself, not an edit of this block.",
+      "If the reviewer becomes accountable for a different installed vocabulary release, re-pin vocabulary_version on both mapping records and both target concepts.",
+      "The outstanding staytypeid to catalog 85656 source-owner question is a separate catalog-binding decision and was deliberately not decided here."
     ]
   }
 }

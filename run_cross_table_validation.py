@@ -17,8 +17,10 @@ from extract.postgres_utils import (
 )
 from extract.visit_occurrence_postgres_extract import SelectionMode
 from reporting.visit_occurrence_report import summarize_visit_occurrence_quality
+from shared.visit_occurrence_mapping import resolve_approved_visit_concept_rules
 from run_visit_occurrence_postgres_etl import run_visit_occurrence_postgres_etl
 from transform.person_transform import transform_person
+from transform.visit_occurrence_transform import ApprovedVisitConceptRules
 from validation.cross_table_validation import summarize_person_visit_references
 from validation.person_validation import validate_person_records
 from validation.vocabulary_validation import validate_omop_vocabulary
@@ -34,14 +36,27 @@ def run_cross_table_validation(
     batch_size: int = DEFAULT_POSTGRES_BATCH_SIZE,
     row_limit: int | None = DEFAULT_POSTGRES_ROW_LIMIT,
     selection_mode: SelectionMode = "completed",
+    rules: ApprovedVisitConceptRules | None = None,
 ) -> dict[str, dict[str, int]]:
-    """Validate a visit-selected PERSON cohort and required vocabulary concepts."""
+    """Validate a visit-selected PERSON cohort and required vocabulary concepts.
+
+    VISIT concepts come from the approved mapping registry unless the caller passes rules; they are
+    never defaulted, so an incomplete approval cannot quietly produce unclassified visits.
+    """
+    approved_rules = (
+        rules
+        if rules is not None
+        else resolve_approved_visit_concept_rules(
+            engine, target_schema=target_schema
+        ).rules
+    )
     visits, visit_quality = run_visit_occurrence_postgres_etl(
         engine,
         source_schema=source_schema,
         batch_size=batch_size,
         row_limit=row_limit,
         selection_mode=selection_mode,
+        rules=approved_rules,
     )
     visit_person_ids = visits["person_id"].dropna().tolist()
     person_source = extract_person_postgres(

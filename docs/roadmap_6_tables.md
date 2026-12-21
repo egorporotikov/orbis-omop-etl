@@ -218,6 +218,33 @@ imputiert; Todesursachen-Konzepte bleiben null, bis sie fachlich freigegeben sin
 5. Entladeregel explizit: nur freigegebene Zuordnungen ins Ziel; der Rest in den aggregierten
    Unmapped-Bericht, statt mit Concept 0 im Ziel unterzugehen.
 
+### Stand 21.12.2026 (Phase 4, Quelle analysiert — keine Implementierung)
+
+Read-only nachgemessen und dokumentiert in `docs/condition_occurrence_source_analysis.md`; dieses Kapitel
+bleibt Planung. Für die dortigen Punkte 1 und 2 gilt nach Messung:
+
+* **Punkt 1 (Schlüsselnormalisierung) ist nicht der Hebel.** Die 57,5 % des Abschnitts 1 sind die Presence
+  **aller** 29'209 Master-Codes (16'787 beliebige Domain = 57,47 %, 15'481 Condition = 53,0 %). Auf die
+  tatsächlich genutzten Codes bezogen: 12'606/13'049 = 96,6 % vorhanden, zeilengewichtet 99,96 % Presence.
+  Entscheidend sind stattdessen: 15,25 % der Zeilen haben Codes, die im installierten `ICD10GM 2026` **nicht
+  in der Condition-Domain** liegen (92,1 % davon Kapitel Z), 2,44 % haben ein **mehrdeutiges** `Maps to`-Ziel
+  und 1,70 % gar keines. Nur 5'567 Zeilen (0,036 %) fehlen im Vokabular — davon treffen 5'520 nach exaktem
+  Entfernen von Dolch/Stern.
+* **Punkt 2 (`diagtypid`-Auflösung) ist präziser geworden:** `diagtypid` ist kein Diagnose-Typ, sondern der
+  **Katalog mit Versionsstand** (`diagnosetyp`: „ICD-10-GM Version 2026 (BfArM)" = 43 bis „ICD 10 Version
+  2004" = 21). Der Code ist ohne `diagtypid` nicht interpretierbar (21'861 Codes in mehreren Versionen). Die
+  Frage nach Haupt-/Nebendiagnose beantwortet `fall_diag_arten.hauptneben` (H/N, in jeder Zeile gefüllt),
+  aber nicht fall-eindeutig: nur 50,6 % der Fälle haben genau eine aktive H-Zeile.
+* **Die Datumsannahme aus Abschnitt 1 ist überholt:** `fall_diagnosen` hat kein Datum, wohl aber
+  `fall_diag_arten.feststdatum` — in **100 %** der 32'954'372 Zeilen gefüllt (Ausreißer: min Jahr 20,
+  max Jahr 4000, 24 Werte in der Zukunft). Die Freigabefrage F3 stellt sich damit als Auswahl
+  `feststdatum` vs. `fall.aufndat` plus Gültigkeitsfenster.
+* **Neuer harter Blocker:** `dev_omop.visit_occurrence` enthält **1** Zeile, `condition_occurrence` 0;
+  69,7 % der Falldiagnose-Zeilen liegen zwar im VISIT-Umfang, eine skalierte Beladung braucht aber zuerst
+  den VISIT-Batch-Pfad (Abschnitt 8, Stufe B).
+* Offene fachliche Entscheidungen sind als CD-D1 … CD-D12 vorbeflegt (Evidenz, Optionen, keine Empfehlung
+  als Fakt, kein Reviewer, keine Freigabe). F2/F3/F6 bleiben unanswered.
+
 ## 7. Ausdrücklich nicht versprochen
 
 Diese Einschränkungen sind Ergebnisse der Quellprüfung, keine ausgelassene Arbeit:

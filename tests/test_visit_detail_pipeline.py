@@ -19,6 +19,7 @@ from transform.visit_detail_transform import (
     OMOP_VISIT_DETAIL_COLUMNS,
     transform_visit_detail_candidates,
 )
+from synthetic_visit_rules import approved_visit_rules
 from validation.visit_detail_validation import validate_visit_detail_candidates
 
 
@@ -65,11 +66,26 @@ class VisitDetailPipelineTests(unittest.TestCase):
         self.assertEqual(quality.iloc[0]["record_status"], "pending_validation")
         self.assertIn("concept mappings are not approved", quality.iloc[0]["quality_issues"])
 
-    def test_care_site_rule_defaults_to_null_reference(self) -> None:
-        candidates = transform_visit_detail_candidates(pd.DataFrame([_source_record()]))
+    def test_care_site_rule_defaults_to_the_decided_station_then_department(self) -> None:
+        # Decision CS-D2 (2026-12-21): a default run references the station, else the department.
+        default = transform_visit_detail_candidates(pd.DataFrame([_source_record()]))
+        explicit = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record()]),
+            care_site_rule="station_then_department",
+        )
+        off = transform_visit_detail_candidates(
+            pd.DataFrame([_source_record()]),
+            care_site_rule="none",
+        )
 
-        self.assertTrue(pd.isna(candidates.iloc[0]["care_site_id"]))
-        self.assertEqual(candidates.iloc[0]["_care_site_unit"], "rule_off")
+        self.assertEqual(default.iloc[0]["care_site_id"], 7001)
+        self.assertEqual(default.iloc[0]["_care_site_unit"], "station")
+        self.assertEqual(
+            list(default.iloc[0]),
+            list(explicit.iloc[0]),
+        )
+        self.assertTrue(pd.isna(off.iloc[0]["care_site_id"]))
+        self.assertEqual(off.iloc[0]["_care_site_unit"], "rule_off")
 
     def test_care_site_rule_prefers_station_then_department(self) -> None:
         station = transform_visit_detail_candidates(
@@ -104,7 +120,9 @@ class VisitDetailPipelineTests(unittest.TestCase):
         self.assertTrue(pd.isna(absent.iloc[0]["care_site_id"]))
         self.assertEqual(absent.iloc[0]["_care_site_unit"], "unit_absent")
         self.assertTrue(pd.isna(negative.iloc[0]["care_site_id"]))
-        self.assertEqual(negative.iloc[0]["_care_site_unit"], "unit_unusable")
+        self.assertEqual(
+            negative.iloc[0]["_care_site_unit"], "negative_unit_placeholder"
+        )
 
     def test_unknown_care_site_rule_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "Unknown care_site rule"):
@@ -416,6 +434,7 @@ class VisitDetailPipelineTests(unittest.TestCase):
                 source_schema="main",
                 target_schema="main",
                 row_limit=None,
+                visit_rules=approved_visit_rules(),
             )
         finally:
             engine.dispose()

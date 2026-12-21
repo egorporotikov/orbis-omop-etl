@@ -21,6 +21,7 @@ from validation.vocabulary_validation import (
     EXPECTED_STANDARD_CONCEPT,
     validate_omop_vocabulary,
 )
+from synthetic_visit_rules import approved_visit_rules
 
 
 class CrossTableVocabularyValidationTests(unittest.TestCase):
@@ -59,6 +60,28 @@ class CrossTableVocabularyValidationTests(unittest.TestCase):
             Column("fallid", Integer),
             Column("fallstatus", Integer),
             Column("fallstatusid", Integer),
+            schema="main",
+        )
+        # empty on purpose: the CS-D9 case rule resolves no unit here, so the cross-table check keeps
+        # testing what it is about (concepts and cross-table keys), not the care-site selection
+        self.fall_aufenthalt = Table(
+            "fall_aufenthalt",
+            metadata,
+            Column("fallaufenthaltid", Integer, primary_key=True),
+            Column("fallid", Integer, nullable=False),
+            Column("beginn", DateTime),
+            Column("oebeneid_station", Integer),
+            schema="main",
+        )
+        self.care_site = Table(
+            "care_site",
+            metadata,
+            Column("care_site_id", Integer, primary_key=True),
+            Column("care_site_name", String),
+            Column("place_of_service_concept_id", Integer),
+            Column("location_id", Integer),
+            Column("care_site_source_value", String),
+            Column("place_of_service_source_value", String),
             schema="main",
         )
         self.concept = Table(
@@ -176,6 +199,7 @@ class CrossTableVocabularyValidationTests(unittest.TestCase):
             target_schema="main",
             batch_size=1,
             row_limit=1,
+            rules=approved_visit_rules(),
         )
 
         self.assertEqual(statistics["visit_quality"]["included_visits"], 1)
