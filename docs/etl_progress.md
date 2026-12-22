@@ -831,9 +831,529 @@ sind, ohne etwas freizugeben.
   keine personenbezogenen Ausgaben; `mappings/condition_occurrence_mapping.json` existiert weiterhin
   nicht; keine Commits oder Pushes.
 
+## CONDITION_OCCURRENCE Phase 2.2 und Phase 3: Nachmessung und Maschinerie bei geschlossener Gate (Stand 22.12.2026, fünfzehnter Schritt)
+
+Phase 2.2 war rein dokumentarisch: Dossier **§12** hält die read-only Nachmessung zu CD-D3
+(NOT-NULL-Kollision von `condition_start_date` in der installierten Zieltabelle), CD-D6
+(Auflösung je Catalog-Version gegen `ICD10GM 2026`; deprecated-only-Anteil bis 4,22 % in Versionen
+≤ 2009, 0.00 in 2022–2026), CD-D9 (Kandidaten leben in Vocabulary `Condition Type`, 114 Konzepte,
+Versionszeichenkette NULL; 32817 ist `Type Concept` und damit abgelehnt) und die Ziel-Form fest.
+
+Phase 3 hat die **Maschinerie hinter der Gate** gebaut — weiter ohne Loader, ohne `--execute`, ohne
+Schreiben, ohne eine einzige Freigabe:
+
+* **`mappings/condition_occurrence_mapping.json` existiert jetzt als pending/inert Scaffold:**
+  `approval.status` pending ohne Signatur, `terminology_activatable` false, alle zwölf CD-Regelvorschläge
+  pending, ein Registry-Record für den Typ-Concept-Vorschlag 32020 pending ohne Reviewer, gepinnt auf
+  `"Condition Type unversioned (measured 2026-12-22)"`, `version_compatibility` mit 25 pending und
+  0 bestätigten Catalog-Versionen (CD-D6: ein identischer Code-String beweist nie Kompatibilität).
+  Die beiden alten Guard-Tests sind umgeschrieben auf genau diesen Zustand (existiert, aber inert;
+  Loader fehlt; Rule-Beispiele bleiben in `tests/`).
+* **Neue Module:** `shared/condition_occurrence_mapping.py` (Adapter mit strikter
+  Konfigurationsvalidierung, Blocker-Bericht, Approval-Gate `resolve_approved_condition_concepts`,
+  `(Code, Version)`-Resolver mit Pro-Code-Vokabular-Cache und CD-D6-Versionsgate; CD-D12-Dolch-Regel
+  standardmäßig AUS; 32817 wird vom Datentyp grundsätzlich abgelehnt),
+  `transform/condition_occurrence_transform.py` (CD-D1 Auswahl, CD-D2Annotation ohne Ranking, CD-D3
+  Fenster + Offene-Fall-Klausel mit Verfallsdatum-Verwerfung, CD-D10 ID-Normalisierung und
+  Konfliktzähler; ohne freigeschaltetes Gate wird **kein** Concept geschrieben),
+  `validation/condition_occurrence_validation.py` (16-Spalten-Contract = gemessene installierte
+  v5.3-Form mit `condition_status_source_value` statt `stop_code`/`verified_status`/`verify_source`;
+  NOT-NULL-Wächter; Concept 0 bleibt pending (CD-D5); Typ-Concept nur aus dem Gate (CD-D9);
+  Status bleibt NULL (CD-D7); Elternbesuch fehlend ⇒ pending (CD-D8); Doppel-ID ⇒ Konflikt (CD-D10)),
+  Reporting-Erweiterung (nur Aggregate) und `extract_condition_case_windows` (CD-D3-Fenster, read-only).
+* **Contract-Abweichung gemessen:** die installierte Tabelle ist die **16-Spalten-v5.3-Form** (kein
+  `stop_code`, kein `verified_status`/`verify_source`, dafür `condition_status_source_value`; alle
+  Kennungen INTEGER) — dieselbe installierte Abweichung wie bei `care_site`; der Contract spiegelt die
+  Messung, nie den CDM-Text.
+* **Messender Kettenlauf (read-only, 5 Personen):** 62 Fälle / 110 Diagnosen / 180 Klassifizierungen;
+  166 aktiv / 14 storniert; Datum 84 × im Fenster, 96 × Offene-Fall-Untergrenze, 0 verworfen; Eltern
+  180 × fehlend (CD-D8); 47 Codes: 172 Zeilen eindeutig auflösbar, 8 außerhalb der Condition-Domäne,
+  0 mehrdeutig; Versionskompatibilität 180/180 pending; **0 Concepts angewandt, 0 ladebereit,
+  0 geschrieben**; Zielzähler unverändert (`condition_occurrence` 0). Die 100-Personen-Stichprobe
+  überschreitet mit ≈1143 verschiedenen Codes den Pro-Code-Deckel (200) und bleibt strukturell.
+* **Dossier:** §13 dokumentiert den Stand als technischen Rekord; §6 und §10 bleiben leer, keine
+  Signatur wurde ergänzt. Approvtes Verhalten wird ausschließlich mit injizierter synthetischer
+  Konfiguration getestet; keine Prüfung ändert eine ausgelieferte Datei.
+* **Teststand:** 28 neue Offline-Tests, Gesamt **555 passed, 11 skipped** (`python -m pytest tests`);
+  keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 4: Fachfreigabe CD-D1 … CD-D12 und approved-Modus (Stand 22.12.2026, sechzehnter Schritt)
+
+**Freigabe:** Egor Porotikov bestätigte am 22.12.2026 ausdrücklich alle zwölf Regeln
+(„mit den genannten Einschränkungen") und gab das Typ-Concept **32020** („EHR encounter diagnosis")
+für **fallbezogene EHR-Diagnosen** frei. Aufzeichnung: Dossier **§10** (zwölf Einzelbestätigungen,
+Ergänzungstabelle mit Concept-id, Geltungsumfang, Statustabelle „nicht geliefert", Strip „aus"),
+**§6** (Signaturblock) und neu **§14** (Freigabeübersicht mit Scope, Einschränkungen und
+verbleibenden Blockern).
+
+* **Registry aktiviert:** `mappings/condition_occurrence_mapping.json` auf `approval.status
+  approved`, `signed_by: Egor Porotikov`, `signed_at: 2026-12-22`, `terminology_activatable` true,
+  zwölf Regeln `approved`, Registry-Record 32020 `approved` mit `reviewed_by`/ISO-`reviewed_at`
+  und Geltungsumfang; `version_compatibility` bestätigt **nur Katalogversion 43
+  (`ICD10GM 2026`)** — 24 historische Versionen bleiben je Version offen (CD-D6: ein identischer
+  Code-String beweist nie Kompatibilität); `dagger_strip_activation` bleibt `off_by_default` —
+  die CD-D12-Bestätigung schaltet den Mechanismus nicht ein.
+* **Dauerhafter read-only Ketten-Runner** `run_condition_occurrence_chain.py`:
+  Extraktion → Transformation → Validierung → Bericht, `--mapping-mode shadow|approved`
+  (Default `shadow` — der approved-Modus verifiziert bei jedem Lauf die signierte Registry gegen
+  die installierte Vocabulary), `--person-limit` Default 5 / Maximum 100, Pro-Code-Deckel 200,
+  `--structural-only` für große Stichproben ohne Vocabulary-Lesung. Kein `--execute`, keine
+  Autorisierung, kein Loader-Import; die Regel-Freigabe ist **keine** Ladeautorisierung.
+* **Gemessen (approved, read-only):** Gate verifiziert 32020 gegen die installierte Tabelle
+  (Konzeptklasse wird dafür einzeln gelesen — das geteilte `Concept`-Modell trägt sie nicht).
+  Standardstichprobe (5 kleinste Ids): 47 Codes, keine Zeile mit Version 43 ⇒ 0 Concepts, 0
+  ladebereit, 0 geschrieben (CD-D6 wirkt). Versionsstichprobe (eine Person mit Version-43-Zeilen):
+  **22 Zeilen** mit angewandtem `condition_concept_id` + 32020 (contra installierter Vocabulary
+  validiert), 115 Zeilen Historie bei Concept 0 `pending_review`, **alle 22 enden als
+  `parent_visit_absent_cd_d8`** — die Ziel-`visit_occurrence` hat 1 Zeile. Population mit
+  Version 43: 1.477.711 aktive Zeilen, 148.353 Personen, kleinste Id 119328.
+  100-Personen-Structural-Lauf: 10.121 Klassifizierungen, 9.201 aktiv, 186 Fenster Verstöße,
+  0 Concepts, 0 geschrieben.
+* **Verbleibende Blocker für einen load_ready-Nachweis (Dossier §14.2):** Loader und
+  autorisierter Einzelsatzpfad existieren nicht (Punkt 1 — eigene Freigabe nötig); Elternbesuche
+  fehlen im Ziel (CD-D8); historische Versionen sind unbestätigt (CD-D6); Statustabelle CD-D7
+  nicht geliefert; Strip CD-D12 aus; 677.936 mehrdeutige Zeilen brauchen Einzelsignaturen (CD-D5).
+* **Teststand:** 14 Runner-Tests dazu, Guard-Tests auf den signierten Stand umgeschrieben
+  (das Fehlen eines Loaders wird weiterhin getestet), Gesamt **569 passed, 11 skipped**
+  (`python -m pytest tests`
+  und `python -m unittest discover -s tests` OK); Zielzähler unverändert
+  (`condition_occurrence` **0**); keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 5: ICD-10-GM-Versionsvergleich 2004–2025 gegen 2026 (Stand 22.12.2026, siebzehnter Schritt)
+
+Read-only-Vorbereitung der in §14.2 geöffneten CD-D6-Frage (historische Katalogversionen). Neues
+dauerhaftes Werkzeug: `run_condition_icd_version_comparison.py` mit
+`extract/condition_icd_version_extract.py` und `reporting/icd_version_report.py`; 21 synthetische
+Tests in `tests/test_icd_version_comparison.py`. Kein `--execute`, keine Autorisierung, kein
+Datensatzkennzeichen, Aggregate gegen `orbis`/`dev_omop`, Report-CSV nur unter `data/output`.
+Ergebnisrekord: Dossier **§15** (Methodik, Messtabelle, Empfehlung).
+
+* **Vergleichsgrundlage gemessen:** die ORBIS-Kataloge selbst sind je Version das vollständige
+  amtliche System mit Titeln (eine Zeile je Code, 15.127 Codes in 2004 bis 16.905 in 2026,
+  `diagbez` in 100 % gefüllt) — legitime historische Referenz; amtliche BfArM-Dateien liegen
+  nicht vor und wären nur eine Zusatzgrundlage. OMOP-Klassen gegen installiertes `ICD10GM 2026`.
+* **Gemessen (22 Versionen, 14.461.102 genutzte Zeilen):** eindeutiges Standard-Ziel 74,5–82,2 %
+  (Referenz 2026 selbst: 80,43 %); **versionsspezifisch** blockierend (nur verworfen + Code fehlt)
+  sinkt von 5,22 % (2005) auf ≤ 0,05 % (2022–2025); domänenfremd/kein `Maps to` (12,6–23,2 %) ist
+  versionsunabhängig und identisch bei 2026. Titeländerung Katalog X→43: 1.471 Codes (2004) → 12
+  Codes (2025); entfernt 443 → 16. **Katalog-Entfernung ist kein OMOP-Blocker:** von den Zeilen
+  entfernten Codes haben 60–92 % im installierten Vokabular trotzdem ein eindeutiges Ziel; ab 2022
+  ist keine Zeile „nur verworfen".
+* **Empfehlung (keine Freigabe):** Stufe A = Bestätigung 2022–2025 (ids 39–42, versionsspezifisch
+  ≤ 0,05 %); Stufe B = 2014–2021 (Titeländerungs-Stichprobe vorher); Stufe C = 2004–2012
+  (Einzelfall; 2004 trägt nur 13 genutzte Zeilen). Der Resolver bleibt pro `(Code, Version)` an
+  die bestätigte Version gebunden; mehrdeutige Codes bleiben in jeder Stufe CD-D5-pending.
+* **Sicherheit:** `auto_confirmed_versions: []`, `writes_performed: 0`; die Mapping-Konfiguration
+  wird von diesem Werkzeug nicht gelesen und nicht geschrieben (Guard-Test); Zielzähler
+  unverändert (`condition_occurrence` **0**); keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 5.1: Freigabevorlage CD-D6 Stufe A (Stand 22.12.2026, achtzehnter Schritt)
+
+Auftrag von Egor Porotikov vom 22.12.2026: „Bitte die gezielte Freigabe der Versionen 2022–2025
+vorbereiten" (ids 39–42; 43 bereits bestätigt). Dieser Auftrag ist die Beauftragung der
+**Vorbereitung**, nicht die fachliche Bestätigung — nichts wurde aktiviert.
+
+* **Freigabevorlage Dossier §16 (untenzeichnet):** Vorschlagstext für den §10-Nachtrag,
+  Geltungsumfang (auto-zugeordnet wird nur, was gegen Katalog 43 **Titel unverändert** ist
+  **und** genau ein gültiges Standard-Ziel hat; Titel geändert / entfernt / mehrdeutig /
+  verworfen / fehlend bleibt `pending_review`), Messkreuz je Version (auto-Anteil
+  73,48–79,73 % bei 827.615–892.205 Zeilen), Risiken (0,31–0,74 % Titeländerung zurück,
+  0,52–1,16 % entfernte Codes zurück trotz 92 % Vokabular-Ziel, BfArM-Kreuzprüfung offen,
+  kein Loader) und die Umsetzungs-Checkliste §16.5, die **erst nach namentlicher Bestätigung**
+  ausgeführt wird (u. a. `version_compatibility` auf [39–43] und Titel-Bedingung im Resolver).
+* **Zweite Vergleichsgrundlage vorbereitet:** `extract/bfarm_icd_reference.py` (Parser für das
+  amtliche `Systematisches Verzeichnis` XML, Aggregat-Vergleich gegen den ORBIS-Katalog,
+  Jahresschlüssel 2022→39 … 2025→42). Status: gegen **keine** Originaldatei getestet
+  (`verified_against_original_file: false`, 10 synthetische Tests, kein Download, keine DB,
+  keine Writes). Anlieferung der BfArM-Dateien steht aus.
+* **Unverändert:** `version_compatibility` bestätigt nur 43; 39–42 bleiben `pending_review`;
+  keine Änderung an CD-D1…CD-D12; Ziel `condition_occurrence` 0; keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 5.2: CD-D6 Stufe A bestätigt und umgesetzt — Katalogversionen 39–42 mit Pflicht-Titel-Gate (Stand 22.12.2026, neunzehnter Schritt)
+
+Namentliche Bestätigung von Egor Porotikov vom 22.12.2026 (Projekt-Chat): „Ich, Egor Porotikov,
+bestätige am 22.12.2026 die begrenzte CD-D6-Freigabe gemäß §16.1." Aufgenommen als **§10.1** in
+`docs/condition_concept_approval_record.md`; Umsetzung exakt nach Checkliste §16.5.
+
+* **Mapping-Datei:** `version_compatibility` bestätigt jetzt `[39, 40, 41, 42, 43]`; offen bleiben
+  20 Versionen (ids 10, 20, 21–38). Neuer Block `title_gate` (Modus
+  `unchanged_vs_reference_catalog`, Referenz 43, `mandatory: true`, Pending-Grund
+  `code_changed_or_removed_vs_reference_cd_d6a`). Der Gate ist **nicht abschaltbar**: Config-Loader,
+  Adapter-Blocker und `ApprovedConditionRules.from_config` verwerfen jede Konfiguration, die eine
+  historische Version ohne pflichtmäßiges Gate bestätigt (maschinen_geprüft).
+* **Engine:** `extract/condition_occurrence_postgres_extract.py` misst je (Code, Version)-Paar den
+  Titelzustand gegen Katalog 43 (`unchanged` / `changed` / `removed`, eine Aggregat-Abfrage in
+  `read_only_connection`); `transform/condition_occurrence_transform.py` wendet das Concept auf
+  gebundenen Versionen **nur bei `unchanged`** an — geändert, entfernt und ein fehlender (nicht
+  gemessener) Titelzustand bleiben Concept 0 mit eigenem Gründekennzeichen
+  (`held_by_title_gate_cd_d6a`, Fail-closed); Version 43 selbst ist nie gegatet, CD-D4/CD-D5/CD-D6
+  für unbestätigte Versionen laufen unverändert weiter. `run_condition_occurrence_chain.py` öffnet
+  dafür eine eigene Read-only-Verbindung und meldet Gate-Modus, geprüfte Paare und gehaltene Zeilen
+  im Report (`title_gate`), Zeilenebene bleibt `writes_performed: 0`.
+* **Messwerte (read-only, approved, 5 Personen, ids aufsteigend):** Gate bound auf
+  [39, 40, 41, 42], 187 Titel-Paare geprüft, `held=0`; 20 Zeilen erhielten ein angewandtes Concept —
+  ausschließlich Titel-unverändert-mit-eindeutigem-Ziel aus den Stufen-A-Versionen (dieselbe
+  Stichprobe enthält keine v43-Zeilen); alle 20 bleiben auf CD-D8 (Elternbesuch fehlt), 152 weitere
+  pending (CD-D5/CD-D6), 8 strukturell ausgeschlossen; `load_ready=0`, **writes=0**, Zielzähler
+  unverändert (`condition_occurrence` 0).
+* **Unverändert:** CD-D1…CD-D12, Typ-Concept 32020 mit Geltungsumfang, CD-D7 NULL,
+  `dagger_strip_activation` aus, Loader- und INSERT-Verbot (Tests prüfen die Abwesenheit weiter);
+  BfArM-Originale weiterhin nicht geliefert (§16.6). Keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 5.3: Einzel-Load-Vorbereitung — Kandidatensuche, Referenzkette, Loader-Entwurf (Stand 22.12.2026, zwanzigster Schritt)
+
+Auftrag von Egor Porotikov vom 22.12.2026: den CONDITION_OCCURRENCE-Einzel-Load **vorbereiten** —
+Kandidat suchen, Referenzkette ausschließlich read-only prüfen, Loader entwerfen, **keinen** Insert
+ausführen, Mapping-Freigaben unverändert. Umsetzung: Suche und Kette mit bestehenden read-only
+Primitiven ausgeführt; Entwurf liegt in `docs/condition_single_load_plan.md`; **es wurde kein
+Loader-Modul erzeugt** (der Guard-Test aufLoader-Absenz bleibt bestehen, er darf erst mit einer
+namentlichen Lade-Autorisierung geändert werden).
+
+* **Kein Kandidat mit allen Voraussetzungen vorhanden (gemessen, read-only).** Die Ziel-
+  `visit_occurrence` hat genau eine Zeile (`visit_occurrence_id = 6350`, 9201/32817,
+  07.01.–26.01.2006); die Kette ist vollständig geprüft: Fall 6350 (`falltyp = 2`, Fallfenster
+  identisch zu Besuchszeiten) → PERSON 478695 im Ziel (1 Zeile), Person-Übereinstimmung ja.
+* **Konkreter Blocker (dokumentiert, Dossier §14.5):** alle 20 Klassifizierungen des Falls tragen
+  Katalogversion **23** (18 aktiv, 18 mit `feststdatum` im Fenster — CD-D1/CD-D3 erfüllt); Version
+  23 ist nicht bestätigt (bestätigt: 39–43), also 67/67 Kandidaten
+  `catalog_version_pending_confirmation`, 0 Concepts, **load_ready 0**, writes 0. Umgekehrt haben
+  Personen mit bestätigten Versionen keinen Elternbesuch im Ziel (`parent_visit_absent_cd_d8`).
+  Evidenzdatei: `data/output/condition_single_candidate.json` (gitignore-te).
+* **Loader-Entwurf (nur Papier, Plan §2/§4):** Kandidat wird erst durch den nächsten authorisierten
+  VISIT_OCCURRENCE-Einzel-Load eines Falls mit Diagnose einer bestätigten Version erreichbar
+  (Parent-First, eigene VISIT-Autorisierung). Der Entwurf spiegelt `load/visit_detail_load.py`:
+  genau ein `--classification-key` + `--execute` + `--authorize-single-condition-load` +
+  approved-Modus, `row_limit=1` hart gesetzt; alle CD-Guards als Pre-Insert-Prüfungen über die
+  bestehende Pipeline (Concept nur aus dem signierten Gate, Titel-Gate, Elternbesuch mit
+  Person-Übereinstimmung, `condition_occurrence_id = normalisierte falldiagartid`, bestehende Id =
+  Konflikt nie Update, 16-Spalten-v5.3-Contract, CD-D7 NULL); Erst-Insert erfordert eine separate,
+  namentliche Lade-Autorisierung.
+* **Sicherheit:** jede Abfrage in `read_only_connection`; Zielzähler nach allen Läufen unverändert
+  (`condition_occurrence` 0, `visit_occurrence` 1, `person` 1.640.843); keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 5.4: Historische Version 23 (ICD-10-GM 2006) geprüft — Code-ebene Freigabevorlage, ohne Versionsfreigabe (Stand 22.12.2026, einundzwanzigster Schritt)
+
+Auftrag von Egor Porotikov vom 22.12.2026: herausfinden, ob die Diagnosen des vorhandenen
+Elternfalls sicher auf Standard-Concepts gemappt werden können — **ohne** pauschale Freigabe von
+`diagtypid = 23`; `confirmed_catalog_version_ids` bleibt unverändert `[39, 40, 41, 42, 43]`.
+
+* **Version identifiziert (gemessen, Wörterbuch `diagnosetyp`):** `diagtypid = 23` =
+  **„ICD 10 Version 2006"** (`D1006`, HL7 `I10-2006`, DE, Stichtag 01.01.2006) = ICD-10-GM 2006.
+  Amtliche BfArM-Originale 2006 sind nicht geliefert (§16.6 offen) — Titelzustände beruhen auf dem
+  ORBIS-Import.
+* **Fallumfang (read-only):** 20 Klassifizierungen, 18 aktiv, 2 storniert (`stornoartid = 1`),
+  5 mehrfach klassifizierte Diagnosen, **6 unterschiedliche (diagnr, diagtypid)-Paare** (alle
+  Version 23); PERSON- und VISIT-Referenz des Falls erneut bestätigt.
+* **Vergleich gegen installiertes `ICD10GM 2026` (read-only, je Paar gemessen):** alle 6 Titel
+  gegen Katalog 43 **unverändert**; **4 Paare A** (eindeutiges gültiges Standard-Ziel, SNOMED,
+  Domain Condition, keine Dolch-/Stern-Codes; gewichtet 11 Klassifizierungszeilen, davon 10 aktiv),
+  **0 Paare B** (weder mehrdeutig noch Titelwechsel noch entfernt), **2 Paare C**
+  (`maps_to_relationship_missing` → nie ladebar, 9 Zeilen davon 8 aktiv). Gemäß Auftrag gilt
+  Titel-Gleichheit **nicht** als vollständiger semantischer Nachweis — A ist technische Evidenz,
+  die fachliche Bestätigung bleibt namentlich. Evidenz:
+  `data/output/condition_v23_code_review.json` (gitignore-te).
+* **Registry-Prüfung und Entwurf (Dossier §17):** das bestehende Gate unterstützt
+  Code-bestätigte Freigaben **nicht** (Entscheidung nur über Versionsmengen). Entwurf
+  `historical_code_confirmations`: signierte Einträge je `(code, 23)` mit gemessenem Ziel, bei
+  jedem Lauf neu gemessener Titel-Gate-Pflicht (Fail-closed) und Ziel-Wiederholung; Start status
+  pending, Bau und Erst-Anwendung sind getrennte Entscheidungen. **Nichts gebaut, nichts
+  freigegeben**: Mapping-Datei, `confirmed_catalog_version_ids` und Code unverändert; die
+  Vorlage (§17.6) ist unbefüllt.
+* **Sicherheit:** alle Abfragen in `read_only_connection`; Zielzähler unverändert
+  (`condition_occurrence` 0, `visit_occurrence` 1, `person` 1.640.843); keine Patientendaten
+  exportiert (Code-Liste nur in gitignore-ter Evidenzdatei); keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 6: Entscheidung A+B — Datums-Wache implementiert, Stufe B (2014–2021) vorbereitet, Option C zurückgestellt (Stand 22.12.2026, zweiundzwanzigster Schritt)
+
+Entscheidung von Egor Porotikov vom 22.12.2026: **A + B**; historische Crosswalks (C)
+zurückgestellt, aber als Option dokumentiert. Ausgangspunkt war die Frage, ob die Engine das
+Diagnosedatum als Versionsquelle nutzen kann — gemessen: `diagtypid` trägt bereits die zeitlich
+richtige Version (nur 0–107 Zeilen je Version liegen vor der Einführung ihres eigenen Katalogs),
+ICD-9/Schweizer/Haus-Kataloge sind im Wörterbuch, aber **praktisch ungenutzt** (0 genutzte Zeilen
+für ICD-9 id 2, Haus id 5, CH id 3/101).
+
+* **A — Datums-Wache (implementiert, liest nie die Freigabe):** `diagtypid` bleibt maßgeblich,
+  `feststdatum` nur Plausibilität: Datum vor Katalogeinführung oder > 3 Jahre nach Katalogjahr ⇒
+  `pending_review` (`_catalog_date_state`, Grund
+  `diagnosed_date_outside_catalog_horizon_plausibility_guard`), ohne jede Änderung an Version oder
+  Concept; ohne Katalog-Jahres-Wörterbuch ist die Wache unevaluiert (`catalog_year_unknown`).
+  Katalogjahre kommen aus `orbis.diagnosetyp` (`catalog_version_years_from_dictionary`, Jahr aus
+  `code301` oder Katalogname), der Ketten-Runner lädt sie read-only und meldet
+  `date guard active=True catalog_years=23`. **Auswirkung vor Aktivierung gemessen:** bestätigte
+  Versionen 39–43: 93+8 = 101 von 7.823.460 aktiven Zeilen (0,0013 %); Stufe B 31–38: 250 von
+  11.801.864 (0,0021 %). 7 neue synthetische Tests (620 passed, 11 skipped).
+* **B — Stufe-B-Freigabevorlage dossier §18 (untenzeichnet):** ids 31–38 (2014–2021), Regel
+  identisch zu §10.1, Titel-Gate bindet `bestätigt − 43` automatisch (keine Engine-Änderung).
+  Messkreuz (read-only, `data/output/icd_version_stufe_b.csv` + Kreuz): auto-Anteil
+  72,09–78,48 %, Summe **4.635.823/6.139.079 = 75,51 %** (Korrektur 22.12.2026: die Erstfassung
+  nannte 4.035.823/65,7 % — Additionsfehler, die Versionswerte waren korrekt); Titeländerungen zurück 1,10–3,19 %,
+  entfernt zurück 1,60–3,47 %, mehrdeutig ~2–2,7 %, strukturell 12–23 % (versionsunabhängig).
+  id 31 (2014) nur nach Titeländerungs-Stichprobe empfehlenswert. **Nichts aktiviert:**
+  `confirmed_catalog_version_ids` bleibt `[39, 40, 41, 42, 43]`. ICD-10-GM 2006 separat: §17
+  bleibt unbefüllt, die vier A-Paare bleiben pending.
+* **C — dossier §19:** versionsspezifische Crosswalks als zurückgestellte Architektur-Option mit
+  Vor-/Nachteilen dokumentiert; keine Vokabular-Installation, kein Code, keine Freigabe.
+* **Sicherheit:** alle Messungen in `read_only_connection`; Zielzähler unverändert
+  (`condition_occurrence` 0, `visit_occurrence` 1, `person` 1.640.843); keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 7: Stufe B abschließend zur Freigabe vorbereitet — Titel-Stichprobe 2014 ausgeführt, Entscheidungsvorlage dossier §18.7 (Stand 22.12.2026, dreiundzwanzigster Schritt)
+
+Auftrag: Stufe B (ICD-10-GM 2014–2021, ids 31–38) anhand dossier §18 prüfen, die vorgeschriebene
+Titel-Stichprobe für 2014 durchführen, fachliche Unterschiede dokumentieren, Datums-Wache und
+Titel-/Eindeutigkeitsprüfung unverändert verwenden, **keine** Version automatisch freigeben,
+2006 (§17) getrennt weiterführen, aggregierten Bericht und Entscheidungsvorlage liefern.
+
+* **Nachprüfung §18:** alle acht Versionswerte der Messkreuz bestätigt (Paar-Delta 0 gegen die
+  Neumessung). Dabei ein **Additionsfehler in der §18-Erstfassung korrigiert**: korrekte Summe
+  **4.635.823/6.139.079 = 75,51 % auto-fähig** statt 65,7 %. Disjunkte Klassen (Summe exakt
+  geprüft): auto 4.635.823 (75,51 %), Titel geändert trotz eindeutigem Ziel 113.772 (1,85 %),
+  mehrdeutig 145.354 (2,37 %), entfernt 149.834 (2,44 %), kein eindeutiges
+  Standard-Concept/strukturell 1.094.296 (17,82 %); Datumsabweichungen der Wache 250 von
+  11.801.864 aktiven Zeilen (before 238, beyond 12).
+* **Titel-Stichprobe 2014 (id 31, technisch ausgeführt):** 361 Codes mit Titeländerung gegen
+  Katalog 43 (24.325 Zeilen = 3,27 %), historische Titel je Code eindeutig; Klassen (Codes/Zeilen):
+  nur Klammerzusatz 17/2.940, geringfügig 201/6.407, mittel 110/11.650, substanziell (< 0,60
+  Ähnlichkeit) 33/3.328; mit eindeutigem Ziel 281 Codes/23.726 Zeilen. Vollständige
+  Gegenüberstellung (2014er- vs. 2026er-Titel je Code) in
+  `data/output/condition_stufe_b_2014_title_review.csv` zur fachlichen Sichtung; die
+  **fachliche** Bewertung (Bedeutungsverschiebung vs. Redaktion) obliegt der bestätigenden Person —
+  dossier §18.2a.
+* **Entscheidungsvorlage dossier §18.7:** drei namentlich wählbare Varianten (31–38 ganz /
+  32–38 mit 31 zurück / Teilmenge), je mit maschineller Konsequenz (Gate-Bindung, Re-Messung,
+  unveränderte Verbote). **Nichts freigegeben:** `confirmed_catalog_version_ids` bleibt
+  `[39, 40, 41, 42, 43]`; §18.6/§17.6 unbefüllt; 2006-Paare bleiben pending.
+* **Sicherheit:** Messung read-only (`data/output/condition_stufe_b_decision_report.json`),
+  Zielzähler unverändert, Regression 620 passed / 11 skipped (beide Runner), keine Commits/Pushes.
+
+## CONDITION_OCCURRENCE Phase 8: Stufe B Variante 2 BESTÄTIGT — Katalogversionen 32–38 (2015–2021) freigegeben (Stand 22.12.2026, vierundzwanzigster Schritt)
+
+Egor Porotikov bestätigte am 22.12.2026 namentlich **Variante 2 des §18.7**: Freigabe begrenzt auf
+**diagtypid 32–38**; id 31 (2014) ausdrücklich zurückgestellt (fachliche Sichtung der Stichprobe
+§18.2a steht aus), id 23 (2006, §17) unberührt. Vor der Aktivierung geprüft: §18.7 deckt die
+Teilfreigabe ab; Loader akzeptiert den Scope ohne Blocker; Titel-Gate mandatory mit Bindung
+[32–42], Abschalten weiter durch `ValueError` verweigert; zurückbehaltene Klassen unverändert
+(Titel geändert trotz eindeutigem Ziel 90.046, mehrdeutig 126.001, entfernt 124.003, kein
+Standard-Ziel 968.339 — disjunkt, Summe exakt); Datums-Wache im neuen Scope: 228 before + 12
+beyond von 10.331.912 aktiven Zeilen.
+
+* **Umsetzung (alle Schritte read-only, kein Write):** dossier §18.6 ausgefüllt (Bestätigte Person,
+  Datum, Protokoll der Chat-Erklärung inkl. Korrektur der Rückfrage auf „ja");
+  `confirmed_catalog_version_ids` → `[32, …, 43]`, `pending_catalog_version_ids` → 13 ids
+  (10, 20, 21–31), `confirmation_evidence`/`title_gate.confirmation`/`evidence` auf Stufe B
+  erweitert; Titel-Gate selbst unverändert (mandatory, reference 43).
+* **Approved-Nachmessung (read-only, person-limit 5):** `catalog versions confirmed=12 pending=13`,
+  Titel-Gate `bound=[32..42]`, **bound_on_rows=[32..42]**, 509 Paare geprüft, **held=0**,
+  compatibility confirmed=83/pending=97 (pending = ids 21–31-Zeilen der Stichprobe),
+  concepts applied=0/`load_ready`=0 (CD-D8: kein Elternbesuch in target), **writes=0**;
+  Umfangs-Wert laut §18.2 für 32–38: **4.086.184/5.394.573 = 75,75 % auto-fähig**.
+* **Tests:** die drei Shipped-State-Guards auf den unterzeichneten Stand aktualisiert
+  (confirmed/pending-Listen exakt, Gate-Bindung [32–42], `binds(31)=binds(23)=false`); Suite
+  **620 passed, 11 skipped** (beide Runner OK). Loader und INSERT bleiben verboten (Guard-Test
+  weiter aktiv); Freigabe ist keine Ladeautorisierung.
+* **Sicherheit:** Zielzähler unverändert (`condition_occurrence` 0, `visit_occurrence` 1,
+  `person` 1.640.843); keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 9 (Teil 1/4): ICD-10-GM 2014 — Freigabevorlage dossier §20 (Stand 22.12.2026, fünfundzwanzigster Schritt)
+
+Programm von Egor Porotikov 22.12.2026: historische Versionen 2004–2026 stufenweise absichern
+(Phase A: id 31; Phase B: 24–30; Phase C: 21–23 mit den 2006-Paaren aus §17; Phase D: Coverage +
+je Version Entscheidungsvorlage; Aktivierung jeweils erst nach ausdrücklicher Bestätigung).
+Bestehende Freigaben `[32, …, 43]` unverändert. Dieser Schritt enthält **nur Phase A** und hält
+danach zur fachlichen Entscheidung an.
+
+* **Phase A id 31 (read-only gemessen, deckungsgleich mit §18.2):** 8.089 in Fällen verwendete
+  Codes, 744.506 Zeilen; **auto-fähig 6.759 Codes / 549.639 Zeilen (73,83 %)**; zurückgestellt:
+  Titel geändert 203 genutzte Codes / 24.325 Zeilen (Stichprobe §18.2a gültig: 361 Katalog-Codes,
+  Review-Datei mit Nutzungszeilen), entfernt 146 Codes / 25.831 Zeilen (davon 104 Codes mit
+  eindeutigem Ziel — Gate hält fail-closed), mehrdeutig 19.524, domänenfremd 113.573, kein
+  Standard-Ziel 12.008.
+* **Maschinen-Simulation:** Temp-Konfiguration mit id 31 ergänzt → Loader ohne Blocker, Gate
+  mandatory, Bindung dann **[31–42]**; an der shipped Datei nichts geändert.
+* **Vorlage dossier §20** (Regel §10.1, Umfang, Maschinerie, fachlicher Punkt §20.3, leerer
+  Bestätigungsblock §20.4): Die Titel-Stichprobe ist keine maschinelle Voraussetzung (das Gate
+  hält ohnehin zurück), sondern klärt die fachliche Tragfähigkeit der verbleibenden 73,83 % und
+  den Umgang mit den 50.156 zurückgehaltenen Zeilen; drei Wege dokumentiert, Empfehlung des
+  Agenten: keine.
+* **Sicherheit:** keine Freigabe erteilt, Mapping unverändert, keine Writes, Regression
+  620 passed / 11 skipped, keine Commits/Pushes.
+
+## CONDITION_OCCURRENCE Phase 9 (Teil 2/4): id 31 BESTÄTIGT (Option A), Coverage-Report 2004–2026, Vorlagen Phase B und C (Stand 22.12.2026, sechsundzwanzigster Schritt)
+
+Egor Porotikov bestätigte am 22.12.2026 namentlich **Option A für diagtypid 31 (ICD-10-GM 2014)**
+unter den sieben aufgelisteten CD-D6-Sicherheitsregeln (Titel unverändert gegen 2026; genau ein
+gültiges Standard-Concept; Domain Condition; geänderte/entfernte/mehrdeutige Codes bleiben
+`pending_review`; keine semantische Gleichsetzung über Codezeichenketten) — dokumentiert in
+dossier **§20.4**.
+
+* **Umsetzung id 31:** `confirmed_catalog_version_ids` → `[31, …, 43]`, pending → 12 ids
+  (10, 20, 21–30), Evidence-/Gate-Texte fortgeschrieben; Titel-Gate unverändert mandatory, bindet
+  jetzt **[31–42]**. Approved-Read-only-Lauf: `confirmed=13/pending=12`,
+  `bound_on_rows=[31..42]`, 553 Paare, **held=0**, compatibility 91/89, applied 0, **writes 0**.
+* **Coverage-Report dossier §21** (read-only, `condition_version_coverage_pivot.csv` +
+  Rohzellen-CSV): Gesamtprogramm 2004–2026 **11.431.076/15.295.834 Zeilen (74,73 %) auto-fähig**,
+  freigegeben (31–43) 76,70 %; Phase B (27–30) 70,4–72,9 % je Version; Phase C (21–26)
+  64,6–70,3 % (id 23 mit 519.954 genutzten Zeilen).
+* **Phase-B-Vorlage dossier §22 (unbestätigt):** ids 27–30; Versionsvergleich stuft sie als
+  **tier_c** ein (Titeländerungsanteil 5,63–7,92 %, §15.4 verlangt semantische Stichprobe vor
+  Bestätigung) — leere Bestätigungsblöcke; Werkzeuggestützt: `icd_version_phase_bc.csv`.
+* **Phase-C-Vorlage dossier §23 (unbestätigt):** ids 21–26 einzeln, tier_c (9,1–15,4 % Titelände-
+  rungen; id 21 nur 13 genutzte Zeilen); **id 23 (2006) bleibt Sonderfall §17** —
+  Versionsbestätigung wäre eine eigene Entscheidung und ersetzt §17.6 nicht; Einzelcode-Weg
+  §17.5 (`historical_code_confirmations`) als Design für alle Phase-C-Versionen benannt, nichts
+  gebaut.
+* **Sicherheit:** keine weitere Version freigegeben; existing Freigaben 31–43 unverändert;
+  Zielzähler unverändert (0/1/1.640.843); keine Commits/Pushes.
+
+## CONDITION_OCCURRENCE Phase 9 (Teil 3/4): Phase B und C vollständig untersucht — disjunkte Klassen + Schweregrad-Stichproben je Version (Stand 22.12.2026, siebenundzwanzigster Schritt)
+
+Auftrag von Egor Porotikov 22.12.2026: Phase B (27–30) und Phase C (21–26) vollständig untersuchen,
+geänderte Titel nach Schweregrad klassifizieren, fachlich Relevante gesondert vorlegen, 2004
+vollständig (13 Zeilen), 2006 mit §17-Verknüpfung, keine Aktivierung.
+
+* **Zwei unabhängige Messpfade, deckungsgleich:** disjunkte Klassen (Coverage-Kreuz) und
+  Titeländerungs-Klassifizierung (difflib, Methode §18.2a) liefern identische geändert-Zeilen je
+  Version (z. B. id 30: 38.921 = 38.921); disjunktes id23: 70,27 % auto, 48.152 geändert,
+  43.607 entfernt; §17 bleibt Sonderfall, seine 4 A-Paare bleiben pending.
+* **Schweregrad je Version (substanziell = Ähnlichkeit < 0,60):** ids 27–30: 32–52 Codes,
+  3.077–4.662 genutzte Zeilen; ids 21–26: 58–81 Codes (id 21: 81 Katalog-Codes, aber nur 1 genutzte
+  Zeile), 63–7.693 genutzte Zeilen; substanzielle mit eindeutigem Ziel 22–72 je Version. Review-
+  Dateien: `condition_phase_b_title_review.csv`, `condition_phase_c_title_review.csv`,
+  substanzielle Teilmenge `condition_phase_bc_substantial*.csv`, 2004-Vollständigkeit
+  `condition_2004_used_rows.csv` (13 Zeilen: 10 unverändert — 9 auto + 1 fremde Domain,
+  2 geändert mit eindeutigem Ziel, 1 entfernt).
+* **Dossier:** §22/§23 um disjunkte Klassentabelle, Schweregradtabelle, Review-Datei-Verweise und
+  id-21-/id-23-Sonderabsätze ergänzt; Überlappungs-Fußnote in §21 nachgetragen; Bestätigungsblöcke
+  bleiben unbefüllt.
+* **Sicherheit:** `confirmed_catalog_version_ids` unverändert `[31, …, 43]`; keine Writes
+  (`read_only_connection`), Regression 620 passed / 11 skipped, keine Commits/Pushes.
+
+## CONDITION_OCCURRENCE Phase 9 (Teil 4/4): Endgültige Freigabevorlage 2004–2013 — Empfehlungen und namentliche Blöcke §22.3/§23.3 (Stand 22.12.2026, achtundzwanzigster Schritt)
+
+Auftrag: alle offenen Versionen 21–30 für eine begrenzte Freigabe vorbereiten; fachliche Sichtung
+substanzieller Titeländerungen vor der Freigabe; je Version konkrete Empfehlung; id 23 gesondert
+(§17-Paare bleiben ohne eigene Freigabe pending); id 21 mit allen 13 Zeilen; Aktivierung erst nach
+namentlicher Bestätigung — davor angehalten.
+
+* **Endauswertung (lokal aus den Review-CSVs, keine DB):** substanzielle Titeländerungen je
+  Version kompakt sichtbar: Phase B 12–27 **genutzte** Codes (2.9–4.7k Zeilen), Phase C 1–42
+  genutzte Codes (id 21: genau 1), mit eindeutigem Ziel 22–51 je Version; moderate Klassen als
+  grenzwertig mitausgewiesen (117–165 genutzte Codes in 23–30). Klarstellung dokumentiert:
+  Ähnlichkeit ist nur Sichtungs-Hilfsmittel, freigegeben wird ausschließlich über §10.1.
+* **Dossier-Endstand:** §22.1–§22.3 und §23.1–§23.3 mit Endauswertung, **messbasierten
+  Freigabeempfehlungen je Version** (Entwürfe; Freigabeempfehlung 27–30 + 24–26 + 21/22;
+  **Empfehlung id 23: Version offen lassen, nur §17.6-Paare**) und
+  **unterschriftsfertigen Einzel-Ids-Blöcken §22.3/§23.3**; §23.4 rechnerischer Endausblick:
+  ohne id 23 stiege die Auto-Deckung des Gesamtprogramms von 52,10 % auf 72,34 %.
+* **Sicherheit:** Mapping unverändert `[31, …, 43]`, keine Aktivierung, keine Writes, Zielzähler
+  unverändert, keine Commits/Pushes; Anhalten vor Aktivierung wie befohlen.
+
+## CONDITION_OCCURRENCE Phase 10: Phase B und C BESTÄTIGT — 21, 22, 24–43 freigegeben; 2006/§17 bleibt offen (Stand 22.12.2026, neunundzwanzigster Schritt)
+
+Egor Porotikov bestätigte am 22.12.2026 namentlich die begrenzte Freigabe gemäß §22.3 und §23.3:
+**Phase B ids 27–30 (2010–2013); Phase C ids 21, 22, 24, 25, 26 (2004, 2005, 2007–2009)** —
+ausschließlich für Codes, die sämtliche CD-D6-Prüfungen bestehen; geänderte, entfernte, mehrdeutige
+und nicht eindeutig standardisierbare Codes bleiben ausgeschlossen; die dokumentierte
+Substantial-Sichtung ist als Evidenz berücksichtigt, nicht nachgewiesene semantische
+Gleichwertigkeit wird nicht behauptet; **id 23 (2006) ausdrücklich unbestätigt**, die vier
+§17-Paare bleiben pending.
+
+* **Umsetzung:** Blöcke §22.3/§23.3 mit Reviewer + Datum + Protokoll ausgefüllt;
+  `confirmed_catalog_version_ids` = **`[21, 22, 24, …, 43]`** (22 ids), pending = `[10, 20, 23]`;
+  Titel-Gate (mandatory, reference 43) und Datums-Wache unverändert — Gate bindet jetzt
+  **[21–42] ohne 23**; §21-Statusspalte und §23.4-Endstatus auf confirmed gesetzt.
+* **Approved-Read-only-Nachmessung:** `confirmed=22/pending=3`, Gate
+  `bound=[21,22,24..42]`, `bound_on_rows=[22,24..42]`, 897 Paare, **held=0**, compatibility
+  im Sample nur noch confirmed (Sample-Personen ohne id-23-Zeilen), applied 0 / load_ready 0
+  (CD-D8: kein Elternbesuch), **writes 0**.
+* **Neue Abdeckung (aus §21-Pivot, confirmed-Bereich 21/22/24–43):**
+  **11.065.724 auto-fähige von 14.775.880 genutzten Zeilen = 74,89 %** im freigegebenen Bereich;
+  bezogen auf das Gesamtprogramm 2004–2026 (15.295.834 Zeilen) **72,34 %** — exakt der §23.4-Wert.
+  Offene Quellen bleiben ids 10, 20 (Programm außerhalb) und 23 (§17-Einzelfallweg).
+* **Tests:** Shipped-Guards auf den unterzeichneten Stand (confirmed/pending exakt, Bindung ohne
+  23, `binds(23)=false`) → **620 passed, 11 skipped** (beide Runner OK); Loader-Absence-Guard
+  weiter aktiv, Freigabe bleibt ohne Ladeautorisierung.
+* **Abschluss:** Zielzähler unverändert (`condition_occurrence` 0, `visit_occurrence` 1,
+  `person` 1.640.843); keine Commits oder Pushes.
+
+## CONDITION_OCCURRENCE Phase 11: ICD-10-GM 2006 gezielt — Mechanismus + vier Freigabevorlagen vorbereitet, NICHTS aktiviert (Stand 22.12.2026, dreissigster Schritt)
+
+Auftrag von Egor Porotikov vom 22.12.2026: die vier technisch geeigneten historischen Code-Paare
+aus §17 fachlich prüfbar machen — ohne automatische fachliche Freigabe, Anhalten vor Aktivierung.
+
+* **Nachmessung (read-only):** alle sechs Paare gegen das installierte `ICD10GM 2026`: 4 A
+  (je genau eine `Maps to`-Beziehung auf ein gültiges Standard-Condition-Ziel: 4247238, 198082,
+  439314, 435835), 2 C (0 `Maps to`, CD-D4-Ausschluss bestätigt). Feldvergleich
+  `orbis.diagnosen` 23↔43: Lang-/Kurztitel und alle semantischen Attribute identisch (W-Bezug
+  C54.x in beiden Versionen; keine Dolch-/Stern-Codes); einziger Unterschied:
+  Import-Marker `dimdi_geschlechtsbezugfehler` 2→1. Einschluss-/Ausschluss-/Zusatzkodierungshinweise
+  existieren in ORBIS nicht als Tabellen/Spalten und die BfArM-Originale 2006 sind ungeliefert —
+  Bedingung jeder Einzelbestätigung: externer Abgleich gegen die amtlichen Definitionen (§17.7).
+* **Mechanismus gebaut (§17.5, wie entworfen):** Block `historical_code_confirmations` in der
+  Mapping-Datei mit Contract-Validator (Signaturpflicht, Duplikatsverbot, Verbot
+  global-bestätigter Versionen, Pflicht-Beweisfelder); Resolver-Zustand
+  `catalog_version_pair_confirmed_by_code`, Ziel-Drift → `…_target_changed_fail_closed`;
+  Transformer bindet das Titel-Gate an bestätigte Paare (bei jedem Lauf neu gemessen, fehlende
+  Messung = Fail-closed); Kette meldet `entries/approved/pending`.
+* **Vorlage, nicht Freigabe:** die vier Einträge CD-23-A1…A4 stehen mit
+  `approval_status pending` und leeren Prüferfeldern in der Datei; §17.6 hat jetzt **vier
+  Einzelblöcke** (je Paar, mit Ziel-Concept, Reviewer- und Datumszeile, Scope-Formel — Codes nur
+  in der gitignore-ten Datei). Version 23 bleibt pending, ids 21/22/24–43 unverändert, die C-Paare
+  bleiben ausgeschlossen.
+* **Read-only-End-to-End am echten Elternbesuch (Fall 6350):** shipped — 67 Zeilen,
+  compatibility ausnahmslos pending, **0 Konzepte angewandt, writes 0**; Was-wäre-wenn mit
+  synthetischem Test-Signierer **nur in einer Temp-Datei** — 17 Paar-Zeilen angewandt,
+  10 load_ready (CD-D8), 0 Titel-Holds, C-Paare weiter ausgeschlossen, writes 0.
+  Scope-Erkenntnis für die Unterzeichner (in §17.6 dokumentiert): ein bestätigtes Paar gilt
+  **code-ebendig** (alle Klassifizierungen des Paares, nicht nur der Elternfall).
+* **Tests:** 18 neue synthetische Tests (`tests/test_condition_code_confirmations.py`):
+  Shipped-Guard (4 pending, 0 aktiv, Version 23 pending), Contract-Verweigerung ohne Signatur /
+  bei Duplikat / Versionsüberschneidung / fehlenden Beweisen, Pending-Inertheit, Drift
+  fail-closed, Titel-Gate-Bindung am Paar. Keine Datenbank-Writes, kein Loader, keine Commits.
+
+## CONDITION_OCCURRENCE Phase 11 Fortsetzung: amtliche ICD-10-GM-Originale 2006/2026 abgeglichen — §17.8 Evidenz, alle vier Paare bleiben pending (Stand 22.12.2026, einunddreissigster Schritt)
+
+* **Amtliche Basis jetzt beschafft (read-only, Downloadbedingungen akzeptiert):** BfArM-Archiv
+  ICD-10-GM **2006** (Systematik-TXT, amtlicher Stand „01.10.2005, mit Aktualisierung vom
+  24.10.2005") und ICD-10-GM **2026** (ClaML `icd10gm2026syst_claml_20250912.xml`, Erstellt
+  12.09.2025) — die Lücke „BfArM-Originale ungeliefert" (§16.6) ist damit für 2006/2026
+  geschlossen; Dateien liegen außerhalb des Repos (Temp-Verzeichnis), nur Messergebnisse im Dossier.
+* **Paarweiser Abgleich (§17.8):** CD-23-A1…A4 — Titel 2006 ↔ 2026 inhaltlich identisch
+  (2026 in der amtlichen Langtitelform „Kategorie: Teilbereich", Redaktionsform seit GM 2017);
+  Einschlüsse bei I89.8 wortgleich (Chylozele nicht durch Filarien, Lipomelanotische Retikulose);
+  Kategorie-Inkl./-Exkl. I80.- inhaltlich identisch (nur Zielnotationen G95.1→G95.18, I87.0→I87.0-);
+  Zusatzkodierungs-Hinweis „Arzneimittelinduktion … Kapitel XX" und Kapitel-II-.8-Regel stehen
+  2026 wörtlich. **Empfehlung alle vier: fachlich kompatibel.** C77.2/.5: Exkl.-Ziel „C81-C85" →
+  „C81-C86 C96.-" (redaktionell), weiterhin 0 `Maps to`, CD-D4 bleibt.
+* **Keine Statusänderung:** §17.6 bleibt unbefüllt, CD-23-A1…A4 bleiben `pending` mit leeren
+  Prüferfeldern, Version 23 bleibt unbestätigt; die Messung ist Empfehlung, nicht Freigabe —
+  zeichnen kann nur Egor Porotikov, je Paar eine Einzelbestätigung. Evidenz-Feld der
+  Mapping-Datei auf §17.8 erweitert (Status/Felder unverändert). Keine Writes, kein Loader,
+  keine Commits.
+
+## CONDITION_OCCURRENCE Phase 11 Abschluss: alle vier 2006-Paare namentlich bestätigt und aktiv — Version 23 im Übrigen weiter unbestätigt (Stand 22.12.2026, zweiunddreissigster Schritt)
+
+Namentliche Einzelbestätigung von Egor Porotikov vom 22.12.2026 (wörtlich in Dossier §17.6,
+Grundlage §17.8): CD-23-A1 C54.1→4247238, CD-23-A2 C54.8→198082, CD-23-A3 I80.1→439314,
+CD-23-A4 I89.8→435835 — Geltungsbereich ausschließlich die vier Code-Version-Paare mit
+diagtypid 23, alle übrigen 2006-Codes bleiben nicht freigegeben.
+
+* **Registry aktiv gesetzt:** die vier Einträge tragen `approved` mit `reviewed_by
+  "Egor Porotikov"` / `reviewed_at "2026-12-22"`; Shipped-Guard-Tests auf den signierten Stand
+  umgeschrieben (genau diese vier Paare aktiv; andere 2006-Codes und C-Paare lösen nichts aus;
+  Version 23 bleibt in `pending_catalog_version_ids`, `confirmed_catalog_version_ids`
+  unverändert). Approval-Gate unverändert: Titel-Gate (Referenz 43) bei jedem Lauf neu gemessen,
+  fail-closed; Contract-Validator, CD-D4, CD-D8 unverändert; weiterhin **kein Loader, kein
+  INSERT-Pfad**.
+* **Approved-Modus read-only an echtem Elternbesuch (Fall 6350 → Ziel-Besuch 6350):**
+  `entries=4 approved=4 pending=0`; 17 Paar-Zeilen angewandt
+  (`catalog_version_pair_confirmed_by_code`), **10 load_ready** über den vorhandenen
+  Elternbesuch, 6 Paar-Zeilen bleiben CD-D8-pending (kein Elternbesuch im Ziel), C-Paare
+  CD-D4-ausgeschlossen, Titel-Gate `pairs_checked=24 held=0`, writes 0 in allen Pässen.
+  Kein Commit, kein Push, keine Datenbank-Writes.
+
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 527 bestandene Tests am 21.12.2026 (`unittest discover`, ohne databankabhängige Opt-in-Integrationstests; `python -m pytest tests` meldet zusätzlich 11 übersprungene Opt-in-Tests). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness und 34 Tests des ausführlichen CONDITION-Regel-Nachweises hinzu.
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 620 bestandene Tests am 22.12.2026 (`python -m pytest tests`, inklusive 11 übersprungener Opt-in-Integrationstests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet) und 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing) hinzu.
  Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader und der CARE_SITE-Abgleich sind nur synthetisch verifiziert; der CARE_SITE-Abgleich wurde zusätzlich read-only gegen die echten Schemas ausgeführt. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 Für die Kette PERSON → VISIT_OCCURRENCE → VISIT_DETAIL gibt es zwei geprüfte Ebenen: synthetische Parent-First-Integrationstests (`tests/test_parent_first_integration.py`, echte Guard-Runner auf In-Memory-SQLite, ohne Datenbankzugriff) und einen gemeinsamen Read-only-Prüfbefehl `run_all_postgres_etl.py`, der alle drei Pipelines gegen eine gemeinsame Engine in Abhängigkeitsreihenfolge ausführt (`shared/db_engine.database_engine`). Der Prüfbefehl besitzt weder `--execute` noch eine Autorisierung noch ein Datensatzkennzeichen und kann daher nicht schreiben; die Stage-Ausgabe ist aggregiert. Verifiziert am 18.12.2026 mit `--row-limit 5`: alle drei Stufen `ok`, `writes=0`, Exit-Code 0, Zielzeilenzahlen unverändert (person 1.640.060, visit_occurrence 1, visit_detail 0, care_site 9.838). Die VISIT_DETAIL-Stufe meldet dabei `approval_pending`, was die fehlende Fachfreigabe von einem technischen Fehler trennt.
@@ -857,3 +1377,4 @@ Die Konsolidierung der Katalogbindungen ist durch `tests/test_catalog_binding_co
 11. Visit-Domain-Konzept für VISIT_DETAIL (F1): die messbare Grundlage ist seit 18.12.2026 dokumentiert, die fachliche Entscheidung ist offen. Für eine schlüsselbasierte, prüfbare Zuordnung fehlen vier Angaben von der Quellenverantwortung: (a) die Labels von Katalog 43897 (`ORGACHARACTERISTICS_<n>`, `shorttext` ist im Datalake durchgehend null) und ob ein Merkmal ICU, Normalstation oder Isolation bedeutet; (b) Bestätigung, ob `medicalcasestate` die deklarierte 85656-Schlüsselspalte ist (die 6 Werte treffen als `dbuid` auf genau diesen einen Katalog); (c) eine Entscheidung zu den 24,7 % Zeilen auf Aufnahme-/Notaufnahme-benannten Stationen, die eher eine VISIT-Frage (262/9203) als ein Detail-Konzept ist; (d) Umgang mit `(INAKTIV)`-Einheiten und mit ICU-Signalen, die nur im Department-Namen stehen. Zusätzlich ist die Modellfrage offen, weil das installierte `Visit`-Vocabulary kein Konzept für einen gewöhnlichen Stationsaufenthalt kennt: für rund 98 % der Zeilen gäbe es auch bei verifizierter Bindung kein spezifisches Konzept, sie blieben also null bzw. 0 mit Status `pending_review`. Ein Konzept aus einem Einheiten- oder Department-Namen abzuleiten, ist nach Messung ausdrücklich keine Option (die Ebenen wiedersprechen einander, alle ICU-benannten Stationen sind inaktiv).
 12. Offen gebliebene Quellenbestätigungen nach der Konsolidierung vom 18.12.2026: (a) `ORBIS.natperson.sex` – die Werte 13061/13062 sind freigegeben, aber keine Quellenbestätigung, dass die Spalte an Katalog 13060 gebunden ist; deshalb bleibt dort jede Feld-Bindung unkonfiguriert; (b) `ORBIS.fall_aufenthalt.staytypeid` – technisch validiert und durch `medicalcasestate` korroboriert, Bestätigung der Quellenverantwortung steht aus, zumal Katalog 85656 bereits an `fall_status.fallstatus` gebunden ist; (c) `medicalcasestate` selbst hat weder Spaltentext noch Fremdschlüssel; (d) die vier in `movementtype` nie aufgetretenen Katalogeinträge von 12511 und die `de`-einzige Lokalisierung sind ungeklärt. An der klinischen Freigabe ändert nichts davon etwas.
 13. Freigabeentscheidung VISIT_DETAIL-Concept-Paar (Dossier `VD-APPR-2026-12-18`): **entschieden am 21.12.2026** — Entscheidung A, angenommen und unterschrieben von `Egor Porotikov` (`docs/visit_detail_concept_approval_record.md` §9). Angenommen: 9201 für `visit_detail_concept_id` (unter der ausdrücklich bestätigten Einschränkung, dass das Konzept das Elternkonzept wiederholt und die Station über `CARE_SITE` läuft) und 32817 für `visit_detail_type_concept_id`; die gemessenen, zuvor gepinnten Vocabulary-Versionen `Visit 20211216` und `Type Concept 20260202` werden vertreten. Abgeschlossen ist damit auch die technische Seite: beide Registry-Einträge tragen die Freigabefelder, der Adapter ist aktivierbar, `--mapping-mode approved` löst das Paar ohne manuelle Concept-IDs auf der Kommandozeile auf. Offen bleiben nach dieser Entscheidung: (a) die kontrollierte Einzelbeladung nach dem protokollierten Verfahren in §8 des Dossiers — sie ist die einzige Stelle, die `dev_omop.visit_detail` schreibt, und wurde noch nie ausgeführt (Elternbesuch vor Detail, `--row-limit 1`, beide Autorisierungsflags); (b) die Katalogbindung `staytypeid` → 85656, die von Entscheidung A ausdrücklich nicht erfasst ist und deren Kandidat deshalb `pending` bleibt; (c) eine Regel für `ende`-Sentinel-Werte in ferner Zukunft (2 von 1.387 Stichprobenzeilen) vor jeder Bulk-Beladung — `ende` null lehnt der Loader bereits ab.
+14. CD-D6 Versionsbestätigungen (CONDITION_OCCURRENCE): **ids 39–42 sind bestätigt** — Egor Porotikov, 22.12.2026, namentlich (§10.1 des Dossiers, Regeltext §16.1), umgesetzt nach §16.5 (`confirmed_catalog_version_ids [39, 40, 41, 42, 43]`, pflichtmäßiges Titel-Gate: Concept nur bei Titel unverändert gegen Katalog 43 UND eindeutigem Standard-Ziel; geänderter, entfernter oder nicht gemessener Titel bleibt `pending_review` mit Grund `code_changed_or_removed_vs_reference_cd_d6a`; Guard-Tests: Gate nie abschaltbar). Entscheidungsoffen bleiben: (a) Anlieferung der BfArM-Originaldateien (Parser vorbereitet, ungetestet gegen Originale, §16.6), (b) Titeländerungs-Stichprobe 2014–2021 vor einer etwaigen Stufe B, (c) Bestätigung je Version für ids 10, 20, 21–38. Stufen-Freigaben sind keine Ladeautorisierung — Loader und INSERT-Pfad fehlen weiter. **Update 22.12.2026 (zweiundzwanzigster–vierundzwanzigster Schritt):** Datums-Wache implementiert; Stufe B teils freigegeben — Egor Porotikov bestätigte namentlich Variante 2 (§18.6/§18.7): **ids 32–38 (2015–2021)** unter derselben Titel-Gate-Regel, `confirmed_catalog_version_ids` jetzt `[32, …, 43]`; id 31 (2014) zurückgestellt (Stichprobe §18.2a wartet auf fachliche Sichtung), ids 10, 20, 21–30 und 23/§17 weiterhin offen. **Update 22.12.2026 (fünfundzwanzigster/sechsundzwanzigster Schritt):** id 31 (2014) bestätigt — Option A, §20.4, `confirmed_catalog_version_ids` jetzt `[31, …, 43]`, Gate bindet [31–42]; Coverage-Report §21 (Programm 2004–2026: 74,73 % auto); unbestätigte Vorlagen §22 (Phase B, ids 27–30) und §23 (Phase C, ids 21–26, id 23 = §17-Sonderfall), beide tier_c mit Titeländerungsanteilen 5,6–15,4 %.

@@ -567,3 +567,104 @@ def _share(numerator: int, denominator: int) -> float | None:
     if not denominator:
         return None
     return round(numerator / denominator * 100, 4)
+
+
+def summarize_condition_transformation(
+    candidates: pd.DataFrame,
+    *,
+    validation_summary: Mapping[str, Any] | None = None,
+    resolver_report: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Aggregate-only view of a CONDITION candidate frame (no codes, no ids, no row values)."""
+    report: dict[str, Any] = {
+        "candidate_rows": int(len(candidates)),
+        "row_state_counts": _value_counts(candidates["_row_state"])
+        if "_row_state" in candidates
+        else {},
+        "record_state_counts": _value_counts(candidates["_record_state"])
+        if "_record_state" in candidates
+        else {},
+        "concept_state_counts": _value_counts(candidates["_concept_state"])
+        if "_concept_state" in candidates
+        else {},
+        "code_state_counts": _value_counts(candidates["_code_state"])
+        if "_code_state" in candidates
+        else {},
+        "start_state_counts": _value_counts(candidates["_start_state"])
+        if "_start_state" in candidates
+        else {},
+        "main_state_counts": _value_counts(candidates["_main_state"])
+        if "_main_state" in candidates
+        else {},
+        "person_state_counts": _value_counts(candidates["_person_state"])
+        if "_person_state" in candidates
+        else {},
+        "visit_state_counts": _value_counts(candidates["_visit_state"])
+        if "_visit_state" in candidates
+        else {},
+        "id_conflicts": int(
+            candidates["_id_conflict"].fillna(False).astype(bool).sum()
+        )
+        if "_id_conflict" in candidates
+        else 0,
+        "dagger_stripped_rows": int(
+            candidates["_dagger_stripped"].fillna(False).astype(bool).sum()
+        )
+        if "_dagger_stripped" in candidates
+        else 0,
+        "auto_selection_performed": False,
+    }
+    if "_compatibility_state" in candidates:
+        report["compatibility_state_counts"] = _value_counts(
+            candidates["_compatibility_state"].dropna()
+        )
+    if "_catalog_date_state" in candidates:
+        report["catalog_date_state_counts"] = _value_counts(
+            candidates["_catalog_date_state"].dropna()
+        )
+    if validation_summary is not None:
+        report["validation"] = dict(validation_summary)
+    if resolver_report is not None:
+        report["resolver"] = dict(resolver_report)
+    return report
+
+
+def format_condition_transformation_lines(report: Mapping[str, Any]) -> list[str]:
+    lines = [
+        "CONDITION transformation report (aggregate only):",
+        f"  candidate rows: {report['candidate_rows']}",
+    ]
+    for key in (
+        "row_state_counts",
+        "record_state_counts",
+        "concept_state_counts",
+        "start_state_counts",
+        "catalog_date_state_counts",
+        "compatibility_state_counts",
+        "visit_state_counts",
+        "id_conflicts",
+    ):
+        value = report.get(key)
+        if isinstance(value, dict) and value:
+            lines.append(
+                f"  {key}: " + ", ".join(f"{name}={count}" for name, count in value.items())
+            )
+        elif isinstance(value, int):
+            lines.append(f"  {key}: {value}")
+    validation = report.get("validation")
+    if isinstance(validation, Mapping):
+        lines.append(
+            "  validation: "
+            + ", ".join(
+                f"{name}={validation[name]}"
+                for name in ("total_candidates", "load_ready", "pending", "excluded", "rejected")
+                if name in validation
+            )
+        )
+        reasons = validation.get("dq_reason_counts")
+        if isinstance(reasons, Mapping) and reasons:
+            lines.append(
+                "  dq reasons: " + ", ".join(f"{name}={count}" for name, count in reasons.items())
+            )
+    lines.append("  auto selection performed: false")
+    return lines

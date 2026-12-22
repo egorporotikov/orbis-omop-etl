@@ -245,11 +245,53 @@ class ConditionApprovalGateTests(unittest.TestCase):
         self.assertFalse(gate["activatable"])
         self.assertIn("condition_concept_id:approved_mapping_missing", gate["blockers"])
 
-    def test_repository_ships_no_condition_mapping_file_yet(self) -> None:
-        self.assertFalse(
-            Path("mappings", CONDITION_MAPPING_FILENAME).exists(),
-            "a CONDITION mapping file may only appear after CD-D1 ... CD-D12 are decided",
+    def test_repository_ships_condition_mapping_as_the_signed_decision(self) -> None:
+        path = Path("mappings", CONDITION_MAPPING_FILENAME)
+        self.assertTrue(path.exists())
+        with path.open(encoding="utf-8") as handle:
+            config = json.load(handle)
+        self.assertEqual(config["approval"]["status"], "approved")
+        self.assertEqual(config["approval"]["signed_by"], "Egor Porotikov")
+        self.assertEqual(config["approval"]["signed_at"], "2026-12-22")
+        self.assertTrue(config["terminology_activatable"])
+        self.assertEqual(
+            sorted(entry["cd"] for entry in config["proposed_rules"]),
+            sorted(OPEN_CONDITION_DECISIONS),
         )
+        for entry in config["proposed_rules"]:
+            self.assertEqual(entry["approval_status"], "approved")
+            self.assertEqual(entry["reviewed_by"], "Egor Porotikov")
+        self.assertEqual(config["dagger_strip_activation"]["status"], "off_by_default")
+        registry = config["mappings"]
+        self.assertEqual(len(registry), 1)
+        record = registry[0]
+        self.assertEqual(record["approval_status"], "approved")
+        self.assertEqual(record["reviewed_by"], "Egor Porotikov")
+        self.assertTrue(record["reviewed_at"].startswith("2026-12-22"))
+        self.assertEqual(record["target_concept_id"], 32020)
+        self.assertIn("fallbezogene EHR-Diagnosen", record["approved_scope"])
+        self.assertEqual(record["vocabulary_version"].split(" ", 2)[0], "Condition")
+        self.assertEqual(
+            config["version_compatibility"]["confirmed_catalog_version_ids"],
+            [21, 22, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43],
+        )
+        self.assertEqual(config["version_compatibility"]["pending_catalog_version_ids"], [10, 20, 23])
+        gate = config["version_compatibility"]["title_gate"]
+        self.assertEqual(gate["mode"], "unchanged_vs_reference_catalog")
+        self.assertTrue(gate["mandatory"])
+        self.assertEqual(gate["reference_catalog_version_id"], 43)
+        self.assertEqual(
+            gate["pending_reason"], "code_changed_or_removed_vs_reference_cd_d6a"
+        )
+        self.assertFalse(
+            Path("load", "condition_occurrence_load.py").exists(),
+            "rule approval is not a load authorization: the loader stays absent",
+        )
+        transformer_source = Path("transform", "condition_occurrence_transform.py").read_text(
+            encoding="utf-8"
+        )
+        for forbidden in ("32020", "32817"):
+            self.assertNotIn(forbidden, transformer_source)
 
 
 class DeterminedDateClassificationTests(unittest.TestCase):

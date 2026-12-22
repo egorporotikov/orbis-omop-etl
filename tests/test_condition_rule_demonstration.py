@@ -6,6 +6,7 @@ they do not touch ``dev_omop``, and they assert that no CONDITION transformer, l
 exists while CD-D1 ... CD-D12 are open.
 """
 
+import json
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -479,10 +480,22 @@ class RuleSetBoundaryTests(RuleDemonstrationBase):
 
     def test_demonstration_is_not_a_pipeline(self) -> None:
         root = Path(".")
-        for folder in ("transform", "load", "validation", "mappings"):
-            hits = sorted(path.name for path in (root / folder).glob("*condition*"))
-            self.assertEqual(hits, [], f"{folder}/ must stay free of CONDITION code while CD is open")
-        self.assertFalse((root / "mappings" / CONDITION_MAPPING_FILENAME).exists())
+        self.assertEqual(
+            sorted(path.name for path in (root / "load").glob("*condition*")),
+            [],
+            "Phase 3 keeps the CONDITION INSERT path absent while CD is open",
+        )
+        for path in sorted((root / "transform").glob("*.py")):
+            self.assertNotIn(
+                "condition_rule_examples",
+                path.read_text(encoding="utf-8"),
+                "the test-only rule demonstration must never move into transform/",
+            )
+        with (root / "mappings" / CONDITION_MAPPING_FILENAME).open(encoding="utf-8") as handle:
+            config = json.load(handle)
+        self.assertEqual(config["approval"]["status"], "approved")
+        self.assertEqual(config["approval"]["signed_by"], "Egor Porotikov")
+        self.assertEqual(config["dagger_strip_activation"]["status"], "off_by_default")
 
     def test_analyzer_report_still_claims_nothing_was_applied(self) -> None:
         frame = pd.DataFrame(

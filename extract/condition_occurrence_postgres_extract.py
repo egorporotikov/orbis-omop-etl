@@ -228,6 +228,35 @@ def extract_condition_classifications(
     )
 
 
+def extract_condition_case_windows(
+    connection: Connection,
+    *,
+    source_schema: str,
+    person_ids: Sequence[int],
+    max_rows: int = DEFAULT_MAX_CASE_ROWS,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> pd.DataFrame:
+    """Extract the admission and discharge timestamps of the selected persons' cases.
+
+    ``extract_condition_cases`` carries only the presence flags of the case window; the CD-D3
+    plausibility window needs the timestamps themselves. Read-only, bounded, no concept is touched.
+    """
+    schema = _validate_schema(source_schema)
+    ids = [int(value) for value in person_ids]
+    if not ids:
+        return pd.DataFrame(columns=["case_id", "case_start_at", "case_end_at"])
+    statement = text(
+        f"SELECT fa.fallid AS case_id, "
+        f"       fa.aufndat AS case_start_at, "
+        f"       fa.entldat AS case_end_at "
+        f"FROM {schema}.fall fa "
+        f"WHERE fa.persnr IN :person_ids ORDER BY fa.fallid"
+    ).bindparams(bindparam("person_ids", tuple(ids), expanding=True))
+    return _fetch_bounded(
+        connection, statement, max_rows=max_rows, batch_size=batch_size, label="case window"
+    )
+
+
 def extract_catalog_dictionary(
     connection: Connection,
     *,
@@ -248,6 +277,35 @@ def extract_catalog_dictionary(
         f"FROM {schema}.diagnosetyp ORDER BY diagtypid"
     )
     return fetch_dataframe(connection, statement, batch_size=batch_size, row_limit=200)
+
+
+def catalog_version_years_from_dictionary(catalog: pd.DataFrame) -> dict[int, int]:
+    """Map ``catalog_version_id -> catalog year`` from ``extract_catalog_dictionary`` output.
+
+    The dictionary carries ``catalog_year_code`` (often NULL for the old imports) so the year is
+    taken from the four-digit code first and from the catalog name second ("ICD 10 Version 2004").
+    Entries with no derivable year are omitted - the plausibility guard then stays unevaluated for
+    that version instead of guessing. Read-only pure function, no database access.
+    """
+    years: dict[int, int] = {}
+    for record in catalog.to_dict("records"):
+        raw_id = record.get("catalog_version_id")
+        if raw_id is None or pd.isna(raw_id):
+            continue
+        version_id = int(raw_id)
+        year: int | None = None
+        raw_year = record.get("catalog_year_code")
+        if raw_year is not None and not pd.isna(raw_year):
+            digits = str(raw_year).strip()
+            if len(digits) == 4 and digits.isdigit():
+                year = int(digits)
+        if year is None:
+            match = re.search(r"(19|20)\d{2}", str(record.get("catalog_name") or ""))
+            if match:
+                year = int(match.group(0))
+        if year is not None:
+            years[version_id] = year
+    return years
 
 
 def extract_diagnosis_kind_dictionary(
@@ -439,3 +497,66 @@ def _fetch_bounded(
             "narrow the person selection instead of raising the limit"
         )
     return frame
+
+
+_TITLE_STATE_SQL = """
+WITH old AS (
+    SELECT d.diagnr, d.diagtypid,
+           lower(btrim(regexp_replace(COALESCE(d.diagbez, ''), '\\s+', ' ', 'g'))) AS title
+    FROM {source}.diagnosen d
+    WHERE d.diagtypid IN :versions AND d.diagnr IN :codes
+    GROUP BY 1, 2, 3),
+ref AS (
+    SELECT d.diagnr,
+           lower(btrim(regexp_replace(COALESCE(d.diagbez, ''), '\\s+', ' ', 'g'))) AS title
+    FROM {source}.diagnosen d
+    WHERE d.diagtypid = :reference_id
+    GROUP BY 1, 2)
+SELECT old.diagtypid AS catalog_version_id, old.diagnr AS diagnosis_code,
+       CASE WHEN ref.diagnr IS NULL THEN 'removed'
+            WHEN ref.title <> old.title THEN 'changed'
+            ELSE 'unchanged' END AS title_state
+FROM old
+LEFT JOIN ref ON ref.diagnr = old.diagnr
+"""
+
+_TITLE_STATE_SEVERITY = {"unchanged": 0, "changed": 1, "removed": 2}
+
+
+def extract_condition_code_title_states(
+    connection: Connection,
+    *,
+    source_schema: str,
+    reference_diagtypid: int,
+    codes: Sequence[str],
+    versions: Sequence[int],
+) -> dict[tuple[str, int], str]:
+    """Stage A title-gate states for (code, catalog version) pairs - the §10.1 measurement.
+
+    One SELECT against the ORBIS catalogs only (no target read, aggregate-safe: the result maps
+    pairs to the three words ``unchanged``/``changed``/``removed``). A pair the catalogs do not
+    list is simply absent from the result and the transformer treats absence as ``unknown``,
+    which fails the gate closed.
+    """
+    schema = _validate_schema(source_schema)
+    reference = _validate_positive(reference_diagtypid, "reference_diagtypid")
+    code_list = sorted({str(code) for code in codes if str(code)})
+    version_list = sorted({int(value) for value in versions})
+    if not code_list or not version_list:
+        return {}
+    if reference in version_list:
+        raise ValueError("the reference catalog version is never title-gated")
+    statement = text(_TITLE_STATE_SQL.format(source=schema)).bindparams(
+        bindparam("versions", version_list, expanding=True),
+        bindparam("codes", code_list, expanding=True),
+        reference_id=reference,
+    )
+    frame = fetch_dataframe(connection, statement, batch_size=len(code_list) + 1)
+    states: dict[tuple[str, int], str] = {}
+    for row in frame.to_dict("records"):
+        key = (str(row["diagnosis_code"]), int(row["catalog_version_id"]))
+        state = str(row["title_state"])
+        previous = states.get(key)
+        if previous is None or _TITLE_STATE_SEVERITY[state] > _TITLE_STATE_SEVERITY[previous]:
+            states[key] = state
+    return states

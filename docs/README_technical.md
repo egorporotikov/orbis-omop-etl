@@ -2322,3 +2322,476 @@ suite **527 passed, 11 skipped** (`python -m pytest tests`). Target counters are
 (`person` 1,640,270, `visit_occurrence` 1, `visit_detail` 1, `care_site` 9,838,
 `condition_occurrence` 0, `location` 0), no CONDITION mapping file was created, and nothing was
 committed or pushed.
+
+## CONDITION_OCCURRENCE Phase 3: machinery behind a closed approval gate (2026-12-22)
+
+Phase 3 built the CONDITION transformation chain **behind** the still-closed CD gate. No loader, no
+`--execute`, no write, no approval exists; dossier §6 and §10 stay empty and no reviewer identity was
+added anywhere. Dossier §13 records this state.
+
+* **`mappings/condition_occurrence_mapping.json` now exists as a pending/inert scaffold:**
+  `approval.status` pending without signature, `terminology_activatable` false, all twelve proposed
+  rules CD-D1 … CD-D12 pending, one registry record proposing concept **32020** (vocabulary
+  `Condition Type`, class `Condition Type`) with `approval_status` pending and no reviewer, pinned to
+  `"Condition Type unversioned (measured 2026-12-22)"` because the installed `Condition Type`
+  vocabulary entry carries a NULL version; `version_compatibility` lists 25 pending catalog versions
+  and 0 confirmed (CD-D6: an identical code string never proves version compatibility).
+* **Adapter** `shared/condition_occurrence_mapping.py`: strict config loader (refuses an `approved`
+  status without signer, requires all twelve CD rule slots, requires the type-concept role to name the
+  measured vocabulary/class), `describe_condition_adapter_blockers` / `condition_mapping_overview`,
+  `resolve_approved_condition_concepts` (read-only; refuses every pending, unreviewed, ambiguous or
+  unverified state; the dataclass itself rejects the VISIT type concept 32817), and
+  `ConditionCodeResolver` — a `(diagnosis_code, catalog_version_id)` resolver wrapping the existing
+  `ConditionConceptAnalyzer` with a per-code vocabulary cache and the CD-D6 per-version gate. The
+  CD-D12 trailing `*`/`-` strip is implemented but **off by default** and needs its own approval.
+* **Transformer** `transform/condition_occurrence_transform.py`: CD-D1 keeps cancelled classifications
+  in the frame and marks them excluded; CD-D2 annotates multiple-H cases without ever ranking; CD-D3
+  derives `condition_start_date` from `feststdatum` with plausibility bounds plus the
+  `[aufndat, entldat]` window for completed cases and the lower-bound-only clause for open cases (a
+  failed date is dropped and counted, never bent — the installed column is NOT NULL, so such a row is
+  never load-eligible); CD-D10 normalizes `falldiagartid` and counts duplicates as conflicts. With
+  `rules=None` (the shipped state) **no concept id is written anywhere**; a resolver is optional, so
+  a structural pass can measure 100-person samples without per-code vocabulary reads.
+* **Validator** `validation/condition_occurrence_validation.py`: the 16-column contract equals the
+  measured installed shape, which is the **v5.3 form** (no `stop_code`, no `verified_status` /
+  `verify_source`, but `condition_status_source_value`; all ids INTEGER) — an installed deviation like
+  CARE_SITE's six-column table; the NOT NULL set is guarded; concept 0 stays pending review (CD-D5);
+  the type concept must equal the gate decision (CD-D9); `condition_status_concept_id` must stay NULL
+  (CD-D7); a missing parent visit keeps the row pending (CD-D8, loader-enforced because the installed
+  table has zero foreign keys); a duplicate id is rejected (CD-D10).
+* **Reporting:** `summarize_condition_transformation` / `format_condition_transformation_lines` in
+  `reporting/condition_report.py` print aggregate state counts only — no codes, ids or row values.
+  `extract/condition_occurrence_postgres_extract.py` gained `extract_condition_case_windows`
+  (read-only, bounded) for the CD-D3 window.
+* **Guard tests rewritten** (they used to assert absence): the shipped mapping file must exist but be
+  pending/inert without any reviewer identity, the loader must stay absent, and
+  `tests/condition_rule_examples.py` must never move into `transform/`. Approved behaviour is only
+  ever tested with an injected synthetic configuration.
+* **Measured chain run (read-only, 5 persons):** 62 cases / 110 diagnoses / 180 classifications;
+  166 active / 14 cancelled; 84 dates inside the case window, 96 open-case lower-bound, 0 dropped;
+  180 rows without a parent visit in the target (CD-D8); 47 distinct codes: 172 rows with a unique
+  standard target, 8 outside the Condition domain; version compatibility 180/180 pending. Concepts
+  applied **0**, load-ready **0**, rows written **0**; target counters unchanged. A 100-person sample
+  exceeds the 200-code per-code ceiling (≈1,143 codes) and stays structural.
+
+Verification: 28 new offline tests (`tests/test_condition_occurrence_phase3.py`), total suite
+**555 passed, 11 skipped** (`python -m pytest tests`). Nothing was committed or pushed.
+
+## CONDITION_OCCURRENCE approved mode and the permanent chain runner (2026-12-22)
+
+Egor Porotikov explicitly confirmed **CD-D1 … CD-D12** on 2026-12-22 ("mit den genannten
+Einschränkungen") and released **concept 32020** ("EHR encounter diagnosis", vocabulary
+`Condition Type`) for **case-level EHR diagnoses**. The decision is recorded in
+`docs/condition_concept_approval_record.md` §6, §10 and the new §14 (approval overview with scope,
+limitations and remaining blockers); `mappings/condition_occurrence_mapping.json` now carries
+`approval.status approved` with `signed_by: Egor Porotikov`, `signed_at: 2026-12-22`,
+`terminology_activatable: true`, the twelve approved rule records, the approved 32020 registry
+record (with `approved_scope`) and `version_compatibility` confirming **catalog version 43
+(`ICD10GM 2026`) only** - the 24 historical versions stay per-version pending (CD-D6), the CD-D12
+strip stays `off_by_default` (its rule text says so; activation is a separate explicit step), and
+the CD-D7 status table stays absent (not delivered). **The rule approval is not a load
+authorization: no loader exists and the tests keep asserting it.**
+
+* **`run_condition_occurrence_chain.py`** is the permanent read-only E2E runner
+  (extract → transform → validate → report). `--mapping-mode shadow` (default) applies no concept;
+  `--mapping-mode approved` builds `ApprovedConditionRules` through the gate - which re-verifies
+  the signed registry against the installed vocabulary on every run - and applies unique standard
+  targets for the confirmed version only. Ambiguous codes never get a concept: they stay `0` with
+  `pending_review` (CD-D5). `--person-limit` defaults to 5, hard ceiling 100; per-code resolution
+  keeps the 200-code ceiling and is skipped with `--structural-only`. No `--execute`, no
+  authorization flag, no record id, no loader import - it cannot write.
+* **Measured in approved mode (read-only):** the gate verified 32020 against the installed table
+  (the concept class is read there specifically because the shared `Concept` model does not carry
+  it). The 5-smallest-ids sample contains no version-43 row: 0 concepts applied, 0 load-ready, 0
+  writes - CD-D6 working as approved. In one person carrying version-43 rows, 22 rows received a
+  real `condition_concept_id` plus 32020, verified against the installed vocabulary, and **all 22
+  stayed pending on `parent_visit_absent_cd_d8`** (the target `visit_occurrence` holds 1 row).
+  Population with version 43: 1,477,711 active rows / 148,353 persons / smallest person id 119328.
+  A 100-person structural run measured 10,121 classifications (9,201 active, 920 cancelled, 186
+  window-violating dates dropped) with 0 concepts and 0 writes.
+* **Remaining blockers before a load-ready proof (§14.2):** the loader plus its authorized
+  single-record path (a separate approval), parent visits in the target (CD-D8), per-version
+  confirmations for historical data (CD-D6), the CD-D7 status table, an explicit CD-D12 activation
+  and per-code decisions for the 677,936 ambiguous rows (CD-D5).
+* **`run_condition_icd_version_comparison.py`** (dossier §15) is the read-only ICD-10-GM version
+  comparison for ORBIS catalog versions against reference 43 (`ICD-10-GM Version 2026 (BfArM)`)
+  and the installed `ICD10GM 2026`: per version it measures the vocabulary classes of every used
+  code (unique / ambiguous / no Maps to / deprecated-only / outside domain / absent, the §12.2
+  definitions) and the catalog classes (present with the same title, title changed, removed). The
+  basis is the ORBIS per-version catalogs themselves - measured to be the complete official code
+  system with 100 % titles (15,127 codes in 2004 up to 16,905 in 2026). `--versions` accepts lists
+  and ranges (default 21-42), `--report-csv` stays inside the gitignored `data/output`. It emits a
+  tiered recommendation and nothing else: no `--execute`, no authorization, no record id; it never
+  reads or writes the signed mapping file and never confirms a version (guard tests). Measured
+  22.12.2026 over 14,461,102 used rows: unique standard target 74.5-82.2 % everywhere;
+  version-attributable blocks (deprecated-only + absent) fall from 5.22 % (2005) to ≤ 0.05 %
+  (2022-2025); removed-catalog codes keep a unique vocabulary target in 60-92 % of their rows, so
+  catalog removal is not an OMOP block. Recommendation: confirm 2022-2025 first, 2014-2021 with a
+  title-change sample, 2004-2012 per case - a recommendation, not a confirmation.
+* **Stage A release proposal (dossier §16, unsigned).** Egor Porotikov ordered the preparation of
+  a targeted release of versions 39-42 (2022-2025) on 2026-12-22 - the order to prepare, not the
+  confirmation. The proposal would auto-assign only codes that are title-unchanged against
+  catalog 43 **and** have exactly one valid standard target (measured 73.48-79.41 % of the rows
+   per version); title-changed, removed, ambiguous, deprecated and absent codes stay
+   `pending_review`. At proposal time nothing was activated - the named confirmation followed the
+   same day and was implemented in full, see the next section. The
+   prepared second basis `extract/bfarm_icd_reference.py` parses the official BfArM
+   `Systematisches Verzeichnis` XML and compares aggregates to the ORBIS catalogs (10 synthetic
+   tests); it has never seen an original file, so every result stays
+   `verified_against_original_file: false` until the XMLs are delivered. No download, no database,
+   no writes in that module (guard tests).
+
+Verification: 14 runner tests (`tests/test_condition_chain_runner.py`) plus 21 version-comparison
+tests (`tests/test_icd_version_comparison.py`) plus 10 BfArM-parser tests
+(`tests/test_bfarm_icd_reference.py`), guard tests rewritten for
+the signed state, total suite **600 passed, 11 skipped** (`python -m pytest tests`; `unittest
+discover` OK). Target counters unchanged (`condition_occurrence` 0); nothing committed or pushed.
+
+## CD-D6 Stage A confirmed and implemented — catalog versions 39-42 with the mandatory title gate (2026-12-22)
+
+Egor Porotikov confirmed the limited release the same day he had ordered its preparation:
+"Ich, Egor Porotikov, bestätige am 22.12.2026 die begrenzte CD-D6-Freigabe gemäß §16.1." The
+confirmation is recorded as **dossier §10.1** and implemented per the §16.5 checklist. Nothing else
+moved: CD-D1 … CD-D12, concept 32020 and its scope, CD-D7 NULL status, `dagger_strip_activation:
+off_by_default` and the loader/INSERT ban (tests keep asserting the absence) are unchanged, and the
+version approval is still not a load authorization.
+
+* **Signed state:** `version_compatibility` now confirms **`[39, 40, 41, 42, 43]`** (2022-2026);
+  ids 10, 20 and 21-38 stay per-version pending. The new `title_gate` block (mode
+  `unchanged_vs_reference_catalog`, reference 43, `mandatory: true`, pending reason
+  `code_changed_or_removed_vs_reference_cd_d6a`) is **not switchable off**: the config loader, the
+  adapter blockers and `ApprovedConditionRules.from_config` all reject a configuration that
+  confirms a historical version without the mandatory gate (guard tests).
+* **Engine:** `extract_condition_code_title_states()` measures each (code, version) pair of the
+  used diagnoses against catalog 43 in one aggregate query inside `read_only_connection`
+  (`unchanged` / `changed` / `removed`). The transformer applies the concept on a bound version
+  **only when the title is unchanged and the standard target unique**; changed, removed and -
+  fail-closed - unmeasured pairs stay concept 0 with `_concept_state = held_by_title_gate_cd_d6a`
+  and their own DQ reason. Version 43 itself is never gated; CD-D4/CD-D5/CD-D6 keep their old
+  behaviour for everything else. The chain runner opens its own read-only gate connection, reports
+  `title_gate` (mode, reference, bound versions, pairs checked, held rows) and still cannot write.
+* **Measured read-only (approved, 5 smallest-ids persons):** gate bound on [39, 40, 41, 42], 187
+  title pairs checked, `held = 0`; **20 rows received an applied concept**, all title-unchanged
+  with a unique target from the Stage A versions (this sample carries no version-43 row), and all
+  20 stay pending on `parent_visit_absent_cd_d8`; `load_ready = 0`, `writes = 0`, target
+  `condition_occurrence` still 0.
+* **Tests:** 13 new Stage A guard/behaviour tests (loader refuses gate-less historical confirmations
+  and a non-mandatory or wrong-reference gate; rules refuse a bypassed config; transformer holds on
+  changed/removed/unknown, never gates 43; validator emits the dedicated reason) - total suite
+  **613 passed, 11 skipped** (`python -m pytest tests`; `unittest discover` OK). Still no loader,
+  no INSERT path, no commit, no push.
+
+## CONDITION_OCCURRENCE single-load preparation: candidate search and loader design (2026-12-22)
+
+Egor Porotikov ordered the **preparation** of the single-record CONDITION load on 2026-12-22:
+find a candidate, verify the reference chain read-only, design the loader, execute no insert, keep
+the mapping approvals untouched. The plan lives in `docs/condition_single_load_plan.md`; no loader
+module was created (`tests/test_condition_readiness.py` keeps asserting its absence until an
+explicit named load authorization exists).
+
+* **Measured candidate state (read-only, evidence in the gitignored
+  `data/output/condition_single_candidate.json`):** no row satisfies all prerequisites at once.
+  The target `visit_occurrence` holds exactly one row (`visit_occurrence_id = 6350`, 9201/32817,
+  2006-01-07..2006-01-26); its full chain verified read-only - ORBIS case 6350 (`falltyp = 2`,
+  window equal to the visit dates) and `person_id = 478695` present in the target person table.
+  CD-D8 therefore admits exactly this one case as a parent.
+* **The concrete blocker:** every classification of that case carries **catalog version 23**
+  (20 active, 18 with a valid `feststdatum` inside the window - CD-D1/CD-D3 pass), and version 23
+  is not in the confirmed `[39, 40, 41, 42, 43]`; the approved chain run over the person measures
+  67 candidates, `catalog_version_pending_confirmation = 67/67`, 0 concepts applied,
+  `load_ready = 0`, `writes = 0`. Symmetrically, persons carrying confirmed versions have no
+  parent visit in the target.
+* **Path to a real candidate (plan section 2):** the next authorized single-visit
+  `run_visit_occurrence_postgres_etl.py` load (its own per-record authorization, parent-first)
+  should target a completed case whose diagnoses include a confirmed version; only a row that
+  leaves the full approved engine path (title gate included) as `load_ready` counts as a
+  candidate. Building the loader and running its first insert stay separate, named decisions
+  (dossier §14.2 item 1).
+* **Safety:** every query ran under `SET TRANSACTION READ ONLY`; counters unchanged afterwards
+  (`condition_occurrence` 0, `visit_occurrence` 1, `person` 1,640,843); no mapping file or
+  approval touched; no commit, no push.
+
+## Historical catalog version 23 (ICD-10-GM 2006) reviewed for the existing parent case (2026-12-22)
+
+Egor Porotikov ordered a Phase-1..5 review of `diagtypid = 23` for the diagnoses of the one
+existing target parent visit - explicitly **not** a confirmation of version 23;
+`confirmed_catalog_version_ids` stays `[39, 40, 41, 42, 43]`. Decision proposal: dossier
+**§17 (unsigned)**; evidence (gitignored): `data/output/condition_v23_code_review.json`.
+
+* **Identification (measured from `orbis.diagnosetyp`):** id 23 = "ICD 10 Version 2006"
+  (`D1006`, HL7 `I10-2006`, DE, cutoff 2006-01-01), the German modification ICD-10-GM 2006. The
+  official BfArM 2006 source file was not delivered, so title states rest on the ORBIS catalog
+  import (§16.6 stays open).
+* **Case scope (read-only):** 20 classification rows (18 active, 2 cancelled `stornoartid = 1`,
+  5 multiply-classified diagnoses), **6 distinct `(diagnr, diagtypid)` pairs**, all version 23;
+  the person/visit reference re-verified.
+* **Against installed `ICD10GM 2026`:** all 6 titles unchanged vs catalog 43; **4 pairs grade A**
+  (exactly one valid standard target, SNOMED, Condition domain, no dagger/star codes; 11
+  classification rows, 10 active), **0 pairs B** (nothing ambiguous, renamed or removed),
+  **2 pairs C** (`maps_to_relationship_missing` - never loadable, 9 rows / 8 active). Equal
+  titles are not full semantic proof: A is measured technical evidence, the named confirmation
+  is still owed (dossier §17.6 blank).
+* **Registry support and design:** the current gate decides per **version set** only - code-level
+  confirmations are not representable, and confirming version 23 wholesale is forbidden. The
+  designed extension `historical_code_confirmations` (dossier §17.5) adds per-`(code, version)`
+  signed entries whose concept is applied only when the entry is signed, the title state against
+  43 is re-measured as `unchanged` on every run (fail-closed) and the resolved target still equals
+  the recorded unique standard Condition concept. Design only: no mapping file, no code change,
+  nothing approved; building it and applying it stay separate named decisions.
+* **Safety:** all reads under `SET TRANSACTION READ ONLY`; counters unchanged afterwards; no
+  patient data exported; no commit, no push.
+
+## CONDITION date guard, Stufe B proposal and the deferred crosswalk option (2026-12-22)
+
+Egor Porotikov decided **A + B** on 2026-12-22: implement the diagnosis-date plausibility guard
+and prepare the historical Stufe B (2014-2021) as a release proposal; the version-specific
+crosswalk idea (C) is deferred but documented. The starting question - whether the engine should
+pick the ICD version from the diagnosis date - measured first: `diagtypid` already carries the
+time-correct version (only 0-107 rows per version predate their own catalog), and ICD-9/Swiss/
+house catalogs are in the dictionary but unused in coded diagnoses (0 used rows), so the date can
+only watch, never decide.
+
+* **A - date guard (implemented):** `diagtypid` stays authoritative; `feststdatum` only proves
+  plausibility. A determined date before the row's own catalog introduction, or more than three
+  years after the catalog year, sets `_catalog_date_state`
+  (`date_before_catalog_introduction` / `date_more_than_three_years_after_catalog_year`) and the
+  validator keeps the row `pending_review` with reason
+  `diagnosed_date_outside_catalog_horizon_plausibility_guard` - concept and version columns are
+  never rewritten. Without a loaded catalog-year dictionary the guard stays unevaluated
+  (`catalog_year_unknown`). Catalog years come from `orbis.diagnosetyp` via
+  `catalog_version_years_from_dictionary()` (year code first, catalog name fallback - old imports
+  carry NULL codes); `run_condition_occurrence_chain.py` loads them read-only per run and reports
+  `date guard active=... catalog_years=23`. Impact measured **before** any activation: confirmed
+  versions 39-43 lose 93+8 = 101 of 7,823,460 active rows (0.0013 %); Stufe B 31-38: 250 of
+  11,801,864 (0.0021 %). 7 new synthetic tests; suite now **620 passed, 11 skipped**.
+* **B - Stufe B proposal (dossier §18, unsigned):** ids 31-38 under the identical §10.1 rule; the
+  title gate binds `confirmed - 43` automatically, so a confirmation would only extend
+  `confirmed_catalog_version_ids` - no engine change. Row-weighted cross (read-only,
+  `data/output/icd_version_stufe_b.csv`): auto-eligible 72.09-78.48 % per version, total
+  **4,635,823 of 6,139,079 rows (75.51 %; corrected 2026-12-22 - the first draft's 65.7 % total was
+  an addition error, the per-version figures were right)**; title-changed stays 1.10-3.19 %, removed 1.60-3.47 %,
+  ambiguous ~2-2.7 %, structural 12-23 % (version-independent). Id 31 (2014) is recommended only
+  after the title-change sample. **Nothing activated** - the confirmed list stays
+  `[39, 40, 41, 42, 43]`; ICD-10-GM 2006 stays separate (§17 unsigned, its 4 grade-A pairs stay
+  pending).
+* **C - deferred (dossier §19):** per-year source vocabularies plus version-specific `Maps to`
+  crosswalks documented with pros (coding-time semantics, changed/removed classes become
+  workable) and cons (22 vocabularies and pins, new CD-D6/CD-D9 approvals, contract churn, and
+  the title-gate path already covers 72.1-79.7 %). No vocabulary installed, no code, no approval.
+* **Safety:** all measurements in `read_only_connection`; target counters unchanged
+  (`condition_occurrence` 0, `visit_occurrence` 1, `person` 1,640,843); no commit, no push.
+
+## CONDITION Stufe B finalised as a decision proposal (2026-12-22)
+
+Stufe B (ids 31-38) was re-checked against dossier §18 and prepared for release without releasing
+anything. The re-measurement confirmed all eight per-version figures (delta 0) and corrected an
+addition error in the §18 first draft: **4,635,823 of 6,139,079 rows (75.51 %) are auto-eligible**
+under the §10.1 rule. Disjoint classes (sum exact): auto-eligible 75.51 %, title-changed-but-
+unique 113,772 (1.85 %), ambiguous 145,354 (2.37 %), removed 149,834 (2.44 %), no unique standard
+target/structural 1,094,296 (17.82 %); date-guard deviations 250 of 11,801,864 active rows
+(238 before, 12 beyond).
+
+* **Mandatory 2014 title sample (technically executed):** all 361 codes whose normalised 2014
+  title differs from catalog 43 (24,325 rows, 3.27 %; titles unique per code), classified by text
+  similarity: parenthetical-only 17/2,940, minor 201/6,407, moderate 110/11,650, substantial
+  (<0.60) 33/3,328; 281 codes / 23,726 rows keep a unique target. Full side-by-side review file
+  (`data/output/condition_stufe_b_2014_title_review.csv`, gitignored); semantic assessment of the
+  33 substantial changes (meaning shift vs. editorial) belongs to the named confirmer - dossier
+  §18.2a. Text similarity is never a clinical statement.
+* **Decision proposal dossier §18.7:** three selectable variants (all of 31-38 / 32-38 with 31
+  held / any subset), each with its machine consequence (title gate binds, re-measure, all
+  prohibitions unchanged). **Nothing released:** `confirmed_catalog_version_ids` stays
+  `[39, 40, 41, 42, 43]`; §18.6 and §17.6 stay blank; the four 2006 code pairs stay pending.
+  Measurement: `data/output/condition_stufe_b_decision_report.json` (read-only; disjoint-class sum
+  verified against the row total).
+* **Safety:** engine and date guard untouched; all reads `read_only_connection`; target counters
+  unchanged (`condition_occurrence` 0, `visit_occurrence` 1, `person` 1,640,843); regression
+  620 passed / 11 skipped; no commit, no push.
+
+## CONDITION Stufe B signed: versions 32-38 (2015-2021) released (2026-12-22)
+
+Egor Porotikov confirmed **variant 2 of dossier §18.7** by name on 2026-12-22 (recorded in §18.6,
+including the protocol of his chat statement): limited release of **diagtypid 32-38** under the
+identical §10.1 title-gate rule; id 31 (2014) deliberately held back pending the semantic review of
+the §18.2a title sample; id 23 (2006) untouched (§17 unsigned). Pre-activation checks (same day):
+the loader accepts the scope with zero blockers, the title gate stays mandatory and binds
+[32-42], disabling it still raises at load, all held-back classes unchanged (title-changed-but-
+unique 90,046, ambiguous 126,001, removed 124,003, no-unique-target 968,339 rows; disjoint sum
+exact), date guard inside the new scope: 228 before + 12 beyond of 10,331,912 active rows.
+
+* **Machine state:** `confirmed_catalog_version_ids` = **`[32, …, 43]`**, pending list now 13 ids
+  (10, 20, 21-31); `confirmation_evidence`, `title_gate.confirmation` and `evidence` carry the
+  Stufe B record; the gate itself (mode/mandatory/reference 43) unchanged. Approved-coverage for
+  32-38 measured at **4,086,184 of 5,394,573 rows (75.75 %) auto-eligible**.
+* **Approved read-only re-measurement (person-limit 5):** confirmed=12/pending=13, gate
+  bound and bound-on-rows `[32..42]`, 509 pairs checked, **held=0**, compatibility
+  confirmed=83/pending=97, applied concepts 0 and load_ready 0 (CD-D8, no target parent visit),
+  **writes=0**. The single-load candidate search (`docs/condition_single_load_plan.md`) needs a
+  re-run: a case with a target parent visit and 2015-2021 diagnoses can now satisfy CD-D6.
+* **Tests:** the three shipped-state guards updated to the signed state (exact confirmed/pending
+  lists, gate binding [32-42], `binds(31)=binds(23)=false`); **620 passed, 11 skipped** on both
+  runners. The loader-absence guard stays; the release is not a load authorization.
+* **Safety:** no database writes, no loader, no bulk loads; target counters unchanged; no commit,
+  no push.
+
+## CONDITION historical program - Phase A: ICD-10-GM 2014 release proposal (dossier §20, 2026-12-22)
+
+Egor Porotikov opened a staged program to secure the mapping engine for every used ICD-10-GM
+version 2004-2026 (Phase A: id 31 / 2014; Phase B: 2010-2013; Phase C: 2004-2009 incl. the §17
+2006 pairs; Phase D: coverage report and per-version decision proposals; activation only after an
+explicit named confirmation each). Existing releases `[32, …, 43]` unchanged. This step delivered
+**Phase A only** and stopped for the decision.
+
+* **Measured (read-only, identical to §18.2):** 8,089 codes used in diagtypid-31 case rows,
+  744,506 rows; auto-eligible under the §10.1 rule **6,759 codes / 549,639 rows (73.83 %)**;
+  held back: title-changed 203 used codes / 24,325 rows (the §18.2a sample stays valid - 361
+  catalog codes, review file carries usage), removed 146 codes / 25,831 rows (104 of them with a
+  unique target - the gate holds fail-closed), ambiguous 19,524, other-domain 113,573,
+  no-standard-target 12,008 rows.
+* **Machine simulation:** a temp config adding id 31 loads without blockers and binds the gate to
+  **[31-42]**; the shipped mapping file was not touched.
+* **Decision doc §20:** the title sample is a Fachpruefung, not a machine prerequisite (the gate
+  holds changed/removed codes regardless); §20.3 lays out the three ways to treat the held-back
+  50,156 rows; the agent recommends nothing; §20.4 confirmation block is blank.
+* **Safety:** nothing confirmed, no writes, no loader, regression 620 passed / 11 skipped, no
+  commit, no push.
+
+## CONDITION id 31 signed + coverage program Phase B/C prepared (2026-12-22)
+
+Egor Porotikov confirmed **option A for diagtypid 31 (ICD-10-GM 2014)** by name on 2026-12-22
+(recorded in dossier **§20.4** with his seven listed CD-D6 safeguards - they restate the existing
+machine rule: title unchanged vs 2026, exactly one valid standard concept, Condition domain,
+changed/removed/ambiguous stay `pending_review`, no semantic equation from identical code
+strings). Machine state: `confirmed_catalog_version_ids` = **`[31, …, 43]`**, pending = 12 ids
+(10, 20, 21-30); the gate stays mandatory and now binds **[31-42]**. Approved read-only run:
+`bound_on_rows=[31..42]`, 553 pairs, **held=0**, compatibility 91/89, applied 0, **writes 0**.
+
+* **Coverage report (dossier §21, `condition_version_coverage_pivot.csv`):** program-wide
+  2004-2026 **74.73 %** of used rows auto-eligible (11,431,076/15,295,834); released scope 31-43
+  76.70 %; Phase B 70.4-72.9 % per version; Phase C 64.6-70.3 % (id 23 carries 519,954 used rows).
+* **Phase B proposal (§22, unsigned):** ids 27-30 - the comparison tool tags them **tier_c**
+  (catalog title-change share 5.63-7.92 %, above the §15.4 5 % line that asks for a semantic
+  title sample before confirmation); blank confirmation block.
+* **Phase C proposal (§23, unsigned):** ids 21-26 individually, tier_c (9.1-15.4 %; id 21 only 13
+  used rows); **id 23 (2006) stays the §17 special case** - a version release would be its own
+  named decision and does not replace §17.6 (still blank, the four grade-A pairs stay pending);
+  the §17.5 `historical_code_confirmations` design is named as the per-code path, nothing built.
+* **Safety:** no further version released, no writes, no loader, no bulk loads; regression
+  620 passed / 11 skipped; target counters unchanged; no commit, no push.
+
+## CONDITION Phase B/C fully investigated - severity-graded title samples per version (2026-12-22)
+
+Both phases were measured completely and read-only, with two independent pipelines that agree
+exactly on every changed-row count. §22/§23 now carry, per version: disjoint classes (auto /
+unchanged-ambiguous / unchanged-other-domain / unchanged-no-target / changed / removed) and the
+§18.2a-style severity split of title changes (parenthetical / minor / moderate / substantial
+< 0.60 similarity). Substantial changes - the ones worth a semantic look: ids 27-30 carry
+32-52 codes and 3,077-4,662 used rows each; ids 21-26 carry 58-81 codes and 63-7,693 used rows
+(id 21 has 81 substantial catalog codes but only 1 used row). Review files (gitignored, side-by-side
+2010-2013/2004-2009 titles vs 2026): `condition_phase_b_title_review.csv`,
+`condition_phase_c_title_review.csv`, `condition_phase_bc_substantial*.csv`. **id 2004:** all 13
+used rows individually examined (`condition_2004_used_rows.csv`): 10 title-unchanged (9 auto,
+1 other domain), 2 changed-with-unique-target, 1 removed. **id 2006:** §17 stays the controlling
+per-pair record - a version release neither replaces nor is replaced by §17.6; the four A-pairs
+stay pending. Nothing activated; confirmation blocks remain blank; `confirmed_catalog_version_ids`
+stays `[31, …, 43]`; regression 620 passed / 11 skipped; no commit, no push.
+
+## CONDITION final release proposal 2004-2013 (dossier §22.3/§23.3, 2026-12-22)
+
+The program closed with signature-ready per-id release blocks and measurement-based per-version
+recommendations (drafts only - no agent approval). Final digest from the review CSVs: substantial
+title changes actually **used in cases** number 12-27 codes per Phase-B version and 1-42 per
+Phase-C version (id 21: exactly 1), 22-51 of the substantial codes per version carry a unique
+target; moderate rewordings listed alongside as borderline. Text similarity is documented as a
+review aid only - releases run exclusively through the §10.1 rule (identical normalized title +
+unique standard target). Recommendations: release 27-30 and 24-26 under §10.1 after (or with an
+explicit waiver of) the substantial review; 21 (full 13-row file) and 22 as trivial additions;
+**id 23 recommended to stay unconfirmed as a version**, decided only pair-by-pair via §17.6.
+Arithmetic outlook (§23.4): program-wide auto coverage would rise from 52.10 % to 72.34 % of all
+used 2004-2026 rows (id 23 excluded). `confirmed_catalog_version_ids` unchanged `[31, …, 43]`;
+title gate and date guard untouched; no writes, no loader, regression 620 passed / 11 skipped;
+no commit, no push. The agent stops here and presents the decisions.
+
+## CONDITION Phase B/C signed - final report (2026-12-22)
+
+Egor Porotikov signed the limited releases of **§22.3 (ids 27-30, 2010-2013)** and **§23.3
+(ids 21, 22, 24, 25, 26 - 2004, 2005, 2007-2009)** on 2026-12-22, recorded with reviewer, date and
+protocol. Scope clause as signed: releases cover only codes passing every existing CD-D6 check;
+changed/removed/ambiguous/non-uniquely-standardizable codes stay excluded; the documented
+substantial-title-change reviews count as evidence, and no unproven semantic equivalence is
+asserted. **id 23 (2006) is explicitly NOT released; the four §17 pairs stay pending.**
+
+* **Machine state:** `confirmed_catalog_version_ids` = **`[21, 22, 24, …, 43]`** (22 ids), pending
+  `[10, 20, 23]`; the mandatory title gate (reference 43) now binds [21-42] except 23; the date
+  guard is untouched. Approved read-only run: `confirmed=22/pending=3`, 897 pairs checked,
+  **held=0**, applied 0 / load_ready 0 (CD-D8), **writes=0**.
+* **Coverage after release (from the §21 pivot):** in the released range, **11,065,724 of
+  14,775,880 used rows (74.89 %)** are auto-eligible; across the whole 2004-2026 program
+  **72.34 %** - exactly the §23.4 outlook. Open version ids: 10 and 20 (outside the program) and
+  23 (via §17.6 pair decisions only).
+* **Tests:** shipped-state guards moved to the signed state; **620 passed / 11 skipped** on both
+  runners; the loader stays absent - the release is not a load authorization. Target counters
+  unchanged (0 / 1 / 1,640,843); no commit, no push.
+
+## CONDITION ICD-10-GM 2006 targeted close-out - prepared, not activated (2026-12.22)
+
+Egor Porotikov tasked making the four technically-graded section 17 pairs individually reviewable
+- without any automatic clinical release, stopping before activation.
+
+* **Re-measured (read-only):** 4 grade A pairs each have exactly one valid `Maps to` relation to a
+  standard Condition concept (4247238, 198082, 439314, 435835); 2 C pairs have zero `Maps to`
+  relations (CD-D4, unfixable by any title release). Field comparison `orbis.diagnosen` 2006 vs
+  2026: identical long/short titles and semantic attributes; only an import error-marker differs
+  (`dimdi_geschlechtsbezugfehler` 2->1). Inclusion/exclusion/additional-coding notes exist neither
+  in ORBIS (no tables/columns) nor as delivered BfArM 2006 originals - every signer must compare
+  them against the official definitions externally (dossier section 17.7).
+* **Official originals retrieved and compared same day (read-only, section 17.8):** the official
+  BfArM files ICD-10-GM 2006 (systematics TXT, official status "Stand: 01.10.2005 mit
+  Aktualisierung vom 24.10.2005") and ICD-10-GM 2026 (ClaML `icd10gm2026syst_claml_20250912.xml`,
+  created 2025-09-12) were downloaded from the BfArM archive (download conditions accepted) and
+  compared pair by pair: for all four A pairs the titles, inclusions, exclusions and coding notes
+  are content-unchanged 2006 vs 2026 (editorial long-title form since GM 2017, sharpened
+  exclusion target notations G95.1->G95.18 / I87.0->I87.0-, "(partieller)" wording in one I97.2
+  exclusion; the drug-induction additional-code note and the chapter II ".8" rule are verbatim
+  present in 2026). Agent recommendation for all four: fachlich kompatibel - an evidence entry,
+  never a release: section 17.6 stays unsigned, CD-23-A1..A4 stay pending, version 23 stays
+  unconfirmed; only Egor Porotikov signs, one confirmation per pair. C77.2/.5 exclusion now
+  cites "C81-C86 C96.-" (editorial), still 0 `Maps to`, CD-D4 stands.
+* **Mechanism built per the section 17.5 design:** `historical_code_confirmations` block with a
+  contract validator (signature required for approved entries, duplicates and entries on globally
+  confirmed versions refused, evidence fields mandatory); resolver state
+  `catalog_version_pair_confirmed_by_code` plus fail-closed target drift; the transformer binds the
+  mandatory title gate to a confirmed pair and re-measures it every run; a pair confirmation
+  releases **all rows of that (code, version) pair**, not one case.
+* **Template, not release:** the four entries CD-23-A1..A4 carry `approval_status pending` with
+  empty reviewer fields and are inert; dossier section 17.6 now holds four blank per-pair
+  confirmation blocks (target concept, reviewer, ISO date, scope formula; codes only in the
+  gitignored config). Version 23 stays pending, ids 21/22/24-43 unchanged, C pairs stay excluded.
+* **Read-only end-to-end on the real parent case 6350:** shipped config - 67 rows, all pending,
+  0 concepts applied, writes 0. What-if with synthetic TEST signatures in a temp file only - 17
+  pair rows applied, 10 load_ready (CD-D8), 0 title holds, C pairs still excluded, writes 0.
+* **Tests:** 18 new synthetic tests (`tests/test_condition_code_confirmations.py`) move the
+  regression to **638 passed / 11 skipped** (both runners). No loader, no writes, no commit,
+  no push. Activation stops at the named per-pair confirmations in section 17.6.
+
+## CONDITION ICD-10-GM 2006 pair release signed - four pairs active, version 23 otherwise still unconfirmed (2026-12-22, same day)
+
+Egor Porotikov confirmed all four pairs by name on 22.12.2026 (recorded verbatim in dossier
+section 17.6, basis the official 2006/2026 comparison in section 17.8), scope exclusively the
+four named (code, diagtypid 23) pairs; every other ICD-10-GM 2006 code stays unreleased.
+
+* **Registry now active:** CD-23-A1 C54.1 -> 4247238, CD-23-A2 C54.8 -> 198082, CD-23-A3
+  I80.1 -> 439314, CD-23-A4 I89.8 -> 435835 carry `approval_status approved` with
+  `reviewed_by "Egor Porotikov"` / `reviewed_at "2026-12-22"`; the shipped guard tests were
+  rewritten to assert the signed state (4 approved, exactly these four pairs active, every other
+  2006 code and the C pairs release nothing, version 23 stays in
+  `pending_catalog_version_ids`, `confirmed_catalog_version_ids` unchanged).
+* **Approval gate untouched and still binding:** the mandatory title gate (reference 43) is
+  re-measured for the pair codes on every run and fails closed; the contract validator still
+  refuses unsigned/duplicate/scope-crossing entries; CD-D4/CD-D8 stand. There is still no
+  loader and no INSERT path.
+* **Approved mode tested read-only on the real parent visit (case 6350 / target visit 6350):**
+  historical line `entries=4 approved=4 pending=0 reference=43`; 17 pair rows applied
+  (`catalog_version_pair_confirmed_by_code`), **10 load_ready** through the existing parent
+  visit, 6 pair rows stay pending on CD-D8 (no parent visit in target), C pairs excluded
+  (CD-D4), title gate `pairs_checked=24 held=0`, **writes 0** in every pass.

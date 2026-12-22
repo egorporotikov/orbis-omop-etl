@@ -1,0 +1,201 @@
+{
+  "version": "1.0-approved-cd-2026-12-22",
+  "pipeline": "condition_occurrence",
+  "language": "de",
+  "source_chain": "ORBIS.diagnosen (diagnr + diagtypid) -> ORBIS.fall_diagnosen -> ORBIS.fall_diag_arten",
+  "source_key": ["ORBIS.diagnosen.diagnr", "ORBIS.diagnosen.diagtypid"],
+  "approval": {
+    "status": "approved",
+    "decisions_reference": "docs/condition_concept_approval_record.md section 10 (signed single confirmations) and section 14 (scope and limitations)",
+    "signed_by": "Egor Porotikov",
+    "signed_at": "2026-12-22",
+    "note": "Approved 2026-12-22 by the explicit confirmation of Egor Porotikov: CD-D1 ... CD-D12 confirmed with the recorded limitations; concept 32020 released for case-level EHR diagnoses. This approval covers the rules and the type concept ONLY: it is not a load authorization, no loader exists, historical catalog versions other than 43 stay unconfirmed, the CD-D7 status table stays absent and the CD-D12 strip stays off."
+  },
+  "terminology_activatable": true,
+  "installed_vocabulary": {
+    "icd10gm": "ICD10GM 2026",
+    "measured_on": "2026-12-22",
+    "measurement_provenance": "shared/vocabulary/vocabulary_repository.VocabularyRepository, read-only, dev_omop.vocabulary",
+    "note": "A measured version string is evidence, not an approval; every crosswalk statement must name this version (dossier CD-D6 rule, section 12.2 strategy items 1 and 5)."
+  },
+  "condition_source_value_format": "{diagnosis_code} [{catalog_version_id}]",
+  "proposed_rules": [
+    {"cd": "CD-D1", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "Loaded is every active classification: fall_diag_arten with stornoartid IS NULL across all twelve used diagnosis kinds; cancelled rows are not loaded.", "evidence": "29,670,401 of 32,954,372 classification rows (90.03 %) active", "decision_reference": "docs/condition_concept_approval_record.md section 10"},
+    {"cd": "CD-D2", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "No primary/secondary ranking is invented; hauptneben selects nothing and no row is dropped because a case carries several H rows.", "evidence": "2,057,913 cases carry several active H rows; no tie-break field decides more than half of them", "decision_reference": "docs/condition_concept_approval_record.md section 10"},
+    {"cd": "CD-D3", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "condition_start_date is feststdatum with plausibility bounds (>= 1900-01-01, <= data as-of); completed cases also require the [aufndat, entldat] window; open cases check only the lower bound; failures get a NULL date and a pending_review flag, never a bent date. Because condition_start_date is NOT NULL in the installed table, a NULL-date row is excluded from the load and counted, never inserted.", "evidence": "98.76 % of completed-case rows inside the window; 16.40 % of active rows belong to open cases (dossier section 12.3)", "decision_reference": "docs/condition_concept_approval_record.md sections 10 and 12.3"},
+    {"cd": "CD-D4", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "Codes without a valid Condition concept are not loaded; the omitted count goes to the load log; no second pipeline for Observation or Procedure is created.", "evidence": "5,076,415 active rows (17.11 %) without a valid Condition concept, 92.09 % chapter Z", "decision_reference": "docs/condition_concept_approval_record.md section 10"},
+    {"cd": "CD-D5", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "Ambiguous standard target, missing Maps to or missing source code yields condition_concept_id = 0 with condition_source_value kept and a pending_review state; a target is never picked by name, domain or order.", "evidence": "677,936 ambiguous + 522,462 without Maps to rows (4.05 % of active rows); concept 0 'No matching concept' is installed", "decision_reference": "docs/condition_concept_approval_record.md sections 10 and 12.4"},
+    {"cd": "CD-D6", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "Resolution runs only against the installed ICD10GM 2026; the source code keeps its original text with the catalog version appended as '<code> [<diagtypid>]'; no resolution against any other version takes place, and an identical code string never proves version compatibility (per-version confirmation, dossier section 12.2).", "evidence": "24 used versions, 72.22 % of rows from versions <= 2021; deprecated-only share is 0.00 in 2022-2026 and up to 4.22 % in 2005-2009", "decision_reference": "docs/condition_concept_approval_record.md sections 10 and 12.2"},
+    {"cd": "CD-D7", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "condition_status_concept_id stays NULL until a name-signed table covering all 62 observed diagartid x hauptneben x verdacht combinations exists; partial tables are not applied.", "evidence": "22 installed Condition Status concepts, vocabulary version NULL (measured)", "decision_reference": "docs/condition_concept_approval_record.md section 10"},
+    {"cd": "CD-D8", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "visit_occurrence_id = fallid is only filled once the VISIT batch path has run; no scaled CONDITION load runs before that. The installed target table has zero foreign keys, so this rule is loader-enforced, not database-enforced.", "evidence": "6 of 15.29M diagnosis rows currently find a parent visit in the target", "decision_reference": "docs/condition_concept_approval_record.md sections 10 and 12.4"},
+    {"cd": "CD-D9", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "condition_type_concept_id receives its own CONDITION-approved type concept (id + reviewed_by + ISO date + scope); the VISIT type concept 32817 is never inherited. The installed column is NOT NULL, so without approval no row can be loaded at all.", "evidence": "candidates live in vocabulary 'Condition Type' (114 concepts, vocabulary_version NULL); 32817 is vocabulary 'Type Concept', class 'Type Concept'", "decision_reference": "docs/condition_concept_approval_record.md sections 10, 12.1 and 14"},
+    {"cd": "CD-D10", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "condition_occurrence_id is falldiagartid (identity, no hash, no sequence); an existing target id is an id conflict, never an update. The installed table has zero foreign keys and no unique-constraint help for this beyond its primary key, so the loader must enforce conflict detection.", "evidence": "32,954,372 classification rows, falldiagartid unique in every row, range 10,023 ... 39,238,164 (inside signed 32-bit)", "decision_reference": "docs/condition_concept_approval_record.md sections 10 and 12.4"},
+    {"cd": "CD-D11", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "nostatistics, sortnr, fremddiagid, fallid_trans, diacosid, fall_ambuid and hauskatalog are not used; zuord, sekdiagnoseid, diagnosistype, lokalisation and medklassifikation stay unused until clarified.", "evidence": "dossier section 2.3 column measurements", "decision_reference": "docs/condition_concept_approval_record.md section 10"},
+    {"cd": "CD-D12", "approval_status": "approved", "reviewed_by": "Egor Porotikov", "reviewed_at": "2026-12-22", "summary": "If a code is absent from the vocabulary and ends exactly in '*' or '-', that one character is removed and the lookup is retried; no further normalization. The rule text itself keeps the mechanism OFF by default: the confirmation of CD-D12 does not switch it on, see dagger_strip_activation.", "evidence": "would heal 5,520 rows (0.036 %)", "decision_reference": "docs/condition_concept_approval_record.md sections 10 and 14 item 4"}
+  ],
+  "dagger_strip_activation": {
+    "status": "off_by_default",
+    "decision_reference": "docs/condition_concept_approval_record.md section 10 (CD-D12 row: 'an/aus = aus') and section 14 item 4",
+    "note": "CD-D12 is confirmed as a rule; the rule's own text keeps the strip OFF. Flipping this block to 'enabled' is a separate explicit instruction from the decision-maker, never an automatic consequence of the CD-D12 approval."
+  },
+  "concept_roles": {
+    "condition_type_concept_id": {
+      "match": "single_code",
+      "source_system": "ORBIS.condition_occurrence.condition_type_concept",
+      "source_code": "condition_type_proposal",
+      "required_vocabulary_id": "Condition Type",
+      "required_concept_class_id": "Condition Type",
+      "requires_standard": false,
+      "requires_standard_basis": "Measured 2026-12-22: none of the 114 installed Condition Type concepts carries standard_concept = 'S'; requiring S would reject the whole vocabulary. The adapter instead verifies vocabulary_id, concept_class_id, validity dates and invalid_reason.",
+      "required_domain": "Type Concept",
+      "inherited_from_visit_forbidden": 32817
+    }
+  },
+  "target_concepts": [
+    {
+      "concept_id": 32020,
+      "concept_name": "EHR encounter diagnosis",
+      "vocabulary_id": "Condition Type",
+      "domain_id": "Type Concept",
+      "concept_class_id": "Condition Type",
+      "standard_concept": null,
+      "valid_start_date": "1970-01-01",
+      "valid_end_date": "2099-12-31",
+      "invalid_reason": null,
+      "measured_on": "2026-12-22",
+      "status": "approved_cd_d9_2026-12-22"
+    },
+    {
+      "concept_id": 0,
+      "concept_name": "No matching concept",
+      "vocabulary_id": null,
+      "domain_id": "Metadata",
+      "standard_concept": null,
+      "measured_on": "2026-12-22",
+      "status": "installed_fallback_for_cd_d5_not_an_approval"
+    }
+  ],
+  "mappings": [
+    {
+      "source_system": "ORBIS.condition_occurrence.condition_type_concept",
+      "source_code": "condition_type_proposal",
+      "target_concept_id": 32020,
+      "approval_status": "approved",
+      "reviewed_by": "Egor Porotikov",
+      "reviewed_at": "2026-12-22T00:00:00+00:00",
+      "provenance": "Approved 2026-12-22 by the explicit confirmation of Egor Porotikov (docs/condition_concept_approval_record.md section 10 CD-D9 row and section 14): '32020 ist fuer fallbezogene EHR-Diagnosen freigegeben'. The decision names concept 32020 'EHR encounter diagnosis' (vocabulary 'Condition Type', class 'Condition Type') as the condition_type_concept_id for case-level EHR diagnoses.",
+      "vocabulary_version": "Condition Type unversioned (measured 2026-12-22: dev_omop.vocabulary.vocabulary_version IS NULL for vocabulary_id 'Condition Type')",
+      "proposal_state": "approved_cd_d9",
+      "applied_to_transformation": true,
+      "consumed_by_transformer_without_approval": false,
+      "approved_scope": "fallbezogene EHR-Diagnosen: alle zwölf aktiven Diagnosearten nach CD-D1; niemals aus Stations- oder Abteilungsnamen abgeleitet; 32817 bleibt verboten (CD-D9).",
+      "forbidden_alternative": "32817 'EHR' is the VISIT type concept (vocabulary 'Type Concept', class 'Type Concept') and must never serve as condition_type_concept_id (dossier CD-D9)."
+    }
+  ],
+  "code_mappings_note": "The registry holds no per-code entries on purpose. Per-code selections for ambiguous codes (CD-D5 option b work) are added only as further reviewer-signed records; ambiguous codes keep concept 0 with pending_review until then and are never assigned by choice.",
+  "version_compatibility": {
+    "mode": "per_version_confirmation_required",
+    "rule": "A historical ICD-10-GM version may only feed the transformation once the decision-maker confirmed that version in this block or in dossier section 10; identical code strings never prove compatibility (dossier section 12.2, CD-D6).",
+    "confirmed_catalog_version_ids": [21, 22, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43],
+    "confirmation_evidence": "CD-D6 confirmed 2026-12-22 by Egor Porotikov (dossier section 10); the confirmation names the installed ICD10GM 2026 - catalog version id 43. Limited Stage A confirmation of 2026-12-22 by Egor Porotikov (dossier section 10.1, per section 16.1): versions 39 (2022), 40 (2023), 41 (2024) and 42 (2025) are confirmed ONLY for codes that are title-unchanged against reference catalog 43 AND have exactly one valid standard Condition target; every other code of these versions (title changed, removed from the reference catalog, ambiguous, deprecated, absent) stays concept 0 with pending_review. Limited Stufe B confirmation of 2026-12-22 by Egor Porotikov (dossier sections 18, 18.6, 18.7 variant 2, confirmed by name in chat on 2026-12-22): versions 32 (2015) through 38 (2021) are confirmed under exactly the same title-gate rule as Stage A - only codes title-unchanged against reference catalog 43 with exactly one valid standard Condition target. Version 31 (2014) confirmed 2026-12-22 by Egor Porotikov, option A (dossier section 20.4), under the same rule with his explicitly listed CD-D6 safeguards: title unchanged versus ICD10GM 2026, exactly one valid standard concept, Condition domain, changed/removed/ambiguous codes stay pending_review, and no automatic semantic equation from identical code strings alone. Version 23 (2006) stays unconfirmed (dossier section 17 unsigned) - explicitly excluded again by the Phase B/C confirmations of 2026-12-22 (dossier sections 22.3 and 23.3, Egor Porotikov), which confirmed versions 27-30 (2010-2013) and 21, 22, 24, 25, 26 (2004, 2005, 2007-2009) under the same title-gate rule, with the documented substantial-title-change reviews taken as evidence and no unproven semantic equivalence asserted; the four section 17 code pairs were separately confirmed pair by pair by name by Egor Porotikov on 2026-12-22 (dossier sections 17.6 and 17.8) and are active in historical_code_confirmations - that is a per-pair release of exactly four (code, version 23) pairs, not a confirmation of version 23, which stays unconfirmed with every other 2006 code at concept 0 and pending_review. All remaining catalog versions stay individually unconfirmed and keep concept 0 with pending_review.",
+    "pending_catalog_version_ids": [10, 20, 23],
+    "title_gate": {
+      "mode": "unchanged_vs_reference_catalog",
+      "mandatory": true,
+      "reference_catalog_version_id": 43,
+      "rule": "For every confirmed catalog version other than the reference (21-42 except 23 as of 2026-12-22: 39-42 per dossier section 10.1, 32-38 per section 18.6, 31 per section 20.4, 27-30 per section 22.3, 21/22/24-26 per section 23.3) a concept may be applied only when the code is listed in the reference catalog 43 with an identical normalized title (orbis.diagnosen.diagbez, lower/trimmed/collapsed). Title changed, removed or unknown pairs are held at concept 0 with pending_review (reason code_changed_or_removed_vs_reference_cd_d6a); the gate is never switchable off by configuration or command line.",
+      "confirmation": "limited CD-D6 Stage A confirmation by Egor Porotikov on 2026-12-22 (dossier sections 10.1 and 16.1); evidence: dossier sections 15 and 16.3. Stufe B extension for versions 32-38 confirmed by Egor Porotikov on 2026-12-22 (dossier sections 18.6 and 18.7 variant 2); evidence: dossier sections 18.2 and 18.2a, measurement data/output/condition_stufe_b_decision_report.json. Version 31 (2014) confirmed by Egor Porotikov on 2026-12-22, option A (dossier section 20.4); evidence: dossier sections 18.2a and 20.1. Phase B/C confirmations by Egor Porotikov on 2026-12-22 (dossier sections 22.3, 23.3): 27-30 and 21/22/24-26, id 23 explicitly excluded; evidence: dossier sections 21-23, review data/output/condition_phase_{b,c}_title_review.csv.",
+      "pending_reason": "code_changed_or_removed_vs_reference_cd_d6a"
+    },
+    "evidence": "docs/condition_concept_approval_record.md section 12.2 (per-version resolution against the installed ICD10GM 2026, read-only 2026-12-22), sections 15 and 16.3 (version comparison and Stage A measurement, read-only 2026-12-22), section 18.2/18.2a (Stufe B measurement and 2014 title sample, read-only 2026-12-22), section 20.1 (id 31 code-level cross, read-only 2026-12-22)"
+  },
+  "historical_code_confirmations": {
+    "status": "four_individual_pair_confirmations_signed_2026_12_22_version_23_otherwise_unconfirmed",
+    "rule": "Per dossier section 17.5, this block can release EXACTLY ONE (diagnosis_code, catalog_version_id) pair of an otherwise unconfirmed catalog version - never a version. An entry applies only while (a) it carries approval_status approved with a named reviewer identity and ISO date, (b) the title of the pair against reference catalog 43 is re-measured UNCHANGED on every run (missing measurement fails closed like section 10.1) and (c) the installed vocabulary still resolves the pair to exactly this one valid standard Condition target. Pending entries are inert: presence of this block is never a release.",
+    "reference_catalog_version_id": 43,
+    "prepared_by_instruction": "Egor Porotikov tasked the preparation of this block on 2026-12-22 (dossier section 17 close-out): four technically-graded-A pairs re-measured read-only, definitions and attribute fields compared 2006 vs 2026, one individual confirmation block per pair prepared in dossier section 17.6. After the official ICD-10-GM 2006/2026 comparison of dossier section 17.8, Egor Porotikov confirmed all four pairs by name on 2026-12-22 (recorded in section 17.6): CD-23-A1 C54.1 -> 4247238, CD-23-A2 C54.8 -> 198082, CD-23-A3 I80.1 -> 439314, CD-23-A4 I89.8 -> 435835, scope exclusively the four named (code, diagtypid 23) pairs - every other ICD-10-GM 2006 code stays unreleased, catalog version 23 stays in pending_catalog_version_ids and the C pairs stay excluded.",
+    "not_a_release": "Only these four signed (code, version 23) pairs are released, nothing else: catalog version 23 as a whole stays unconfirmed, every other 2006 code keeps concept 0 with pending_review. The mandatory title gate (reference 43, re-measured every run, fails closed) and the vocabulary target check stay binding on every single row; CD-D8 (parent visit in target) and CD-D4 (no Maps to) are untouched. confirmed_catalog_version_ids, the title gate and CD-D1 ... CD-D12 stay unchanged. There is still no loader and no INSERT path.",
+    "evidence": "docs/condition_concept_approval_record.md sections 17.1-17.3, 17.6, 17.7 and 17.8; review package data/output/condition_v23_pair_pruefpaket.json (gitignored, re-measured 2026-12-22 read-only against the installed ICD10GM 2026 and orbis.diagnosen versions 23/43: title and short title identical, plain codes without dagger/star, identical semantic attributes; only dimdi_geschlechtsbezugfehler differs as an import marker); inclusion/exclusion and additional-coding notes are not ORBIS columns - the official BfArM originals were retrieved 2026-12-22 (ICD-10-GM 2006 systematik TXT, official status 'Stand: 01.10.2005 mit Aktualisierung vom 24.10.2005', and ICD-10-GM 2026 ClaML icd10gm2026syst_claml_20250912.xml) and compared pair by pair in dossier section 17.8: titles, inclusions, exclusions and coding notes content-unchanged 2006 vs 2026 for all four A pairs (editorial title form and exclusion target notation only); the named reviewer confirmed each pair personally in section 17.6 on 2026-12-22.",
+    "entries": [
+      {
+        "entry_id": "CD-23-A1",
+        "diagnosis_code": "C54.1",
+        "catalog_version_id": 23,
+        "target_concept_id": 4247238,
+        "target_concept_name": "Primary malignant neoplasm of endometrium",
+        "reference_catalog_version_id": 43,
+        "title_state_vs_reference": "unchanged",
+        "title_state_measured_at": "2026-12-22",
+        "title_state_report": "data/output/condition_v23_pair_pruefpaket.json",
+        "vocabulary_state": "mapped_unique_standard_target",
+        "maps_to_count": 1,
+        "approval_status": "approved",
+        "reviewed_by": "Egor Porotikov",
+        "reviewed_at": "2026-12-22",
+        "decision_scope": "exactly this (diagnr=C54.1, diagtypid=23) pair; concept 4247238; type concept 32020 per CD-D9",
+        "scope_limitation": "no confirmation of catalog version 23, no extension to any other code or version; every other 2006 code stays concept 0 with pending_review; title gate re-measured every run, fails closed; CD-D8 parent-visit rule unchanged"
+      },
+      {
+        "entry_id": "CD-23-A2",
+        "diagnosis_code": "C54.8",
+        "catalog_version_id": 23,
+        "target_concept_id": 198082,
+        "target_concept_name": "Overlapping malignant neoplasm of body of uterus",
+        "reference_catalog_version_id": 43,
+        "title_state_vs_reference": "unchanged",
+        "title_state_measured_at": "2026-12-22",
+        "title_state_report": "data/output/condition_v23_pair_pruefpaket.json",
+        "vocabulary_state": "mapped_unique_standard_target",
+        "maps_to_count": 1,
+        "approval_status": "approved",
+        "reviewed_by": "Egor Porotikov",
+        "reviewed_at": "2026-12-22",
+        "decision_scope": "exactly this (diagnr=C54.8, diagtypid=23) pair; concept 198082; type concept 32020 per CD-D9",
+        "scope_limitation": "no confirmation of catalog version 23, no extension to any other code or version; every other 2006 code stays concept 0 with pending_review; title gate re-measured every run, fails closed; CD-D8 parent-visit rule unchanged"
+      },
+      {
+        "entry_id": "CD-23-A3",
+        "diagnosis_code": "I80.1",
+        "catalog_version_id": 23,
+        "target_concept_id": 439314,
+        "target_concept_name": "Thrombophlebitis of the femoral vein",
+        "reference_catalog_version_id": 43,
+        "title_state_vs_reference": "unchanged",
+        "title_state_measured_at": "2026-12-22",
+        "title_state_report": "data/output/condition_v23_pair_pruefpaket.json",
+        "vocabulary_state": "mapped_unique_standard_target",
+        "maps_to_count": 1,
+        "approval_status": "approved",
+        "reviewed_by": "Egor Porotikov",
+        "reviewed_at": "2026-12-22",
+        "decision_scope": "exactly this (diagnr=I80.1, diagtypid=23) pair; concept 439314; type concept 32020 per CD-D9",
+        "scope_limitation": "no confirmation of catalog version 23, no extension to any other code or version; every other 2006 code stays concept 0 with pending_review; title gate re-measured every run, fails closed; CD-D8 parent-visit rule unchanged"
+      },
+      {
+        "entry_id": "CD-23-A4",
+        "diagnosis_code": "I89.8",
+        "catalog_version_id": 23,
+        "target_concept_id": 435835,
+        "target_concept_name": "Non-infectious disorder of lymphatics",
+        "reference_catalog_version_id": 43,
+        "title_state_vs_reference": "unchanged",
+        "title_state_measured_at": "2026-12-22",
+        "title_state_report": "data/output/condition_v23_pair_pruefpaket.json",
+        "vocabulary_state": "mapped_unique_standard_target",
+        "maps_to_count": 1,
+        "approval_status": "approved",
+        "reviewed_by": "Egor Porotikov",
+        "reviewed_at": "2026-12-22",
+        "decision_scope": "exactly this (diagnr=I89.8, diagtypid=23) pair; concept 435835; type concept 32020 per CD-D9",
+        "scope_limitation": "no confirmation of catalog version 23, no extension to any other code or version; every other 2006 code stays concept 0 with pending_review; title gate re-measured every run, fails closed; CD-D8 parent-visit rule unchanged"
+      }
+    ]
+  },
+  "phase3_boundaries": {
+    "loader_implemented": false,
+    "execute_path": false,
+    "database_writes": false,
+    "transformer_applies_concepts_without_approval": false,
+    "note": "The approval gate is open as of 2026-12-22 (dossier sections 6, 10, 14). The transformer applies concept ids only through ApprovedConditionRules built by resolve_approved_condition_concepts, which verifies this file plus the installed vocabulary on every approved run; for the Stage A versions 39-42 the mandatory title gate (version_compatibility.title_gate, dossier section 10.1) additionally binds every application to title-unchanged codes. No loader exists and no runner may wire one; the rule approval is not a load authorization (dossier section 14 item 1)."
+  }
+}
