@@ -663,7 +663,21 @@ class PostgresExtractionTests(unittest.TestCase):
         with read_only_connection(engine) as extracted_connection:
             self.assertIs(extracted_connection, connection)
 
-        connection.exec_driver_sql.assert_called_once_with("SET TRANSACTION READ ONLY")
+        self.assertEqual(
+            [call.args[0] for call in connection.exec_driver_sql.call_args_list],
+            ["SET TRANSACTION READ ONLY", "SET LOCAL cursor_tuple_fraction = 1.0"],
+        )
+
+    def test_non_postgres_connection_skips_postgres_only_pragmas(self) -> None:
+        engine = MagicMock()
+        connection = MagicMock()
+        connection.dialect.name = "sqlite"
+        engine.connect.return_value.__enter__.return_value = connection
+
+        with read_only_connection(engine):
+            pass
+
+        connection.exec_driver_sql.assert_not_called()
 
 
 if __name__ == "__main__":

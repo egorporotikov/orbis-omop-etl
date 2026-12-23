@@ -386,7 +386,10 @@ class CatalogResolutionDiscoveryTests(unittest.TestCase):
         with read_only_connection(engine) as opened:
             self.assertIs(opened, connection)
 
-        connection.exec_driver_sql.assert_called_once_with("SET TRANSACTION READ ONLY")
+        self.assertEqual(
+            [call.args[0] for call in connection.exec_driver_sql.call_args_list],
+            ["SET TRANSACTION READ ONLY", "SET LOCAL cursor_tuple_fraction = 1.0"],
+        )
 
 
 def _make_resolver(mappings, *, mapping_key="cc"):

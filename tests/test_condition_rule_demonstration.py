@@ -480,11 +480,16 @@ class RuleSetBoundaryTests(RuleDemonstrationBase):
 
     def test_demonstration_is_not_a_pipeline(self) -> None:
         root = Path(".")
-        self.assertEqual(
-            sorted(path.name for path in (root / "load").glob("*condition*")),
-            [],
-            "Phase 3 keeps the CONDITION INSERT path absent while CD is open",
+        condition_loaders = sorted(path.name for path in (root / "load").glob("*condition*"))
+        # The controlled single loader was built on 2026-12-23 by the owner's explicit
+        # instruction; it is the ONLY CONDITION file in load/ and it carries no bulk path.
+        # The rule approval of 2026-12-22 still is not a load authorization, and the first
+        # real insert still requires its own named authorization.
+        self.assertEqual(condition_loaders, ["condition_occurrence_load.py"])
+        loader_source = (root / "load" / "condition_occurrence_load.py").read_text(
+            encoding="utf-8"
         )
+        self.assertIn("execute: bool = False", loader_source)
         for path in sorted((root / "transform").glob("*.py")):
             self.assertNotIn(
                 "condition_rule_examples",

@@ -11,6 +11,7 @@ one transaction. Extract and validate calls still get their own read-only connec
 """
 
 import argparse
+import json
 import logging
 import sys
 from collections.abc import Callable
@@ -26,11 +27,13 @@ from extract.postgres_utils import (
     DEFAULT_POSTGRES_ROW_LIMIT,
 )
 from reporting.visit_detail_report import log_visit_detail_quality_diagnostics
+from reporting.visit_occurrence_report import log_visit_occurrence_quality_diagnostics
 from run_person_postgres_etl import (
     MAX_END_TO_END_DRY_RUN_ROWS,
     run_person_postgres_end_to_end_dry_run,
 )
 from run_visit_detail_postgres_etl import (
+    approval_flag_values,
     build_approved_concepts,
     run_visit_detail_postgres_etl,
 )
@@ -39,6 +42,13 @@ from run_visit_occurrence_postgres_etl import (
     run_visit_occurrence_postgres_pipeline,
 )
 from shared.db_engine import database_engine
+from shared.visit_detail_mapping import (
+    MAPPING_MODE_APPROVED,
+    MAPPING_MODES,
+    MAPPING_MODE_SHADOW,
+    resolve_approved_visit_detail_concepts,
+    resolve_mapping_mode,
+)
 from shared.visit_occurrence_mapping import resolve_approved_visit_concept_rules
 from transform.visit_detail_transform import (
     CARE_SITE_RULE_DEFAULT,
@@ -69,6 +79,7 @@ class StageContext:
     care_site_rule: str
     approved_concepts: ApprovedVisitDetailConcepts | None
     visit_rules: ApprovedVisitConceptRules | None = None
+    mapping_mode: str = MAPPING_MODE_SHADOW
 
 
 @dataclass(frozen=True)
@@ -129,6 +140,18 @@ def _visit_occurrence_stage(engine: Engine, context: StageContext) -> str:
     assigned = int(
         care_site_resolution["state_summary"].get("first_valid_station", 0)
     )
+    log_visit_occurrence_quality_diagnostics(
+        quality_records,
+        LOGGER,
+        visits=visits,
+        mapping_status={
+            "mapping_mode": "approved",
+            "concepts_from": "local_mapping_registry",
+            "approved_by": rules.approved_by,
+            "approved_at": rules.approved_at.isoformat(),
+            "care_site_rule": getattr(care_site_resolution["rule"], "rule_id", None),
+        },
+    )
     return (
         f"row_limit={context.row_limit} valid_visits={len(visits)} "
         f"rejected_falls={rejected_falls} mapping_mode=approved "
@@ -142,20 +165,49 @@ def _visit_occurrence_stage(engine: Engine, context: StageContext) -> str:
 
 def _visit_detail_stage(engine: Engine, context: StageContext) -> str:
     visit_rules = _visit_rules(engine, context)
+    approved_concepts = context.approved_concepts
+    mapping_mode = context.mapping_mode
+    if mapping_mode == MAPPING_MODE_APPROVED:
+        # The single shared resolver: signed registry plus installed-vocabulary checks.
+        # A refusal raises (stage fails, no concept is applied) and reports its blockers.
+        try:
+            resolved = resolve_approved_visit_detail_concepts(
+                engine, target_schema=context.target_schema
+            )
+        except ValueError as exc:
+            LOGGER.error(
+                "VISIT_DETAIL approved mapping mode refused, no concepts applied: %s", exc
+            )
+            raise
+        approved_concepts = resolved.approvals
+        LOGGER.info(
+            "VISIT_DETAIL approved mapping resolved: %s",
+            json.dumps(resolved.as_report(), sort_keys=True, default=str),
+        )
     load_ready, pending, quality_records = run_visit_detail_postgres_etl(
         engine,
         source_schema=context.source_schema,
         target_schema=context.target_schema,
         batch_size=context.batch_size,
         row_limit=context.row_limit,
-        approved_concepts=context.approved_concepts,
+        approved_concepts=approved_concepts,
         care_site_rule=context.care_site_rule,
         visit_rules=visit_rules,
     )
     log_visit_detail_quality_diagnostics(quality_records, LOGGER)
-    approval_state = (
-        "approval_pending" if context.approved_concepts is None else "approval_supplied"
-    )
+    if approved_concepts is None:
+        approval_state = "mapping_mode=shadow approval_pending"
+    else:
+        concepts_from = (
+            "local_mapping_registry"
+            if mapping_mode == MAPPING_MODE_APPROVED
+            else "cli_flags"
+        )
+        approval_state = (
+            f"mapping_mode={mapping_mode} approval_supplied "
+            f"concepts_from={concepts_from} "
+            f"approved_by={getattr(approved_concepts, 'approved_by', None)}"
+        )
     return (
         f"row_limit={context.row_limit} load_ready={len(load_ready)} "
         f"pending={len(pending)} care_site_rule={context.care_site_rule} {approval_state}"
@@ -254,7 +306,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reviewer identity for the approved concept pair; never inferred.",
     )
     parser.add_argument("--approved-at", help="ISO date of the review.")
-    parser.add_argument("--approved-provenance", help="Provenance reference for the review.")
+    parser.add_argument(
+        "--approved-provenance", help="Provenance reference for the review."
+    )
+    parser.add_argument(
+        "--mapping-mode",
+        choices=MAPPING_MODES,
+        default=MAPPING_MODE_SHADOW,
+        help=(
+            "VISIT_DETAIL mapping mode: shadow (default) applies no concepts unless the five "
+            "manual --approved-* flags are given, exactly as before; approved resolves the "
+            "signed concept pair from the shared mapping registry and the installed "
+            "vocabulary. VISIT_OCCURRENCE always uses the registry-approved rules; the "
+            "orchestrator cannot write in any mode."
+        ),
+    )
     return parser
 
 
@@ -275,6 +341,17 @@ def main() -> int:
         care_site_rule = resolve_care_site_rule(args.care_site_rule)
     except ValueError as exc:
         parser.error(str(exc))
+    try:
+        mapping_mode = resolve_mapping_mode(args.mapping_mode)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if mapping_mode == MAPPING_MODE_APPROVED and any(
+        value is not None for value in approval_flag_values(args)
+    ):
+        parser.error(
+            "--mapping-mode approved reads the approval from the mapping registry only; "
+            "the --approved-* flags are the separate manual path and are never merged into it"
+        )
     approved_concepts = build_approved_concepts(args, parser)
 
     try:
@@ -290,6 +367,7 @@ def main() -> int:
         row_limit=args.row_limit,
         care_site_rule=care_site_rule,
         approved_concepts=approved_concepts,
+        mapping_mode=mapping_mode,
     )
     try:
         with database_engine(settings) as engine:

@@ -26,11 +26,20 @@ def validate_extraction_limits(batch_size: int, row_limit: int | None) -> None:
 
 @contextmanager
 def read_only_connection(engine: Engine) -> Generator[Connection, None, None]:
-    """Open a transaction that PostgreSQL will reject if it attempts a write."""
+    """Open a transaction that PostgreSQL will reject if it attempts a write.
+
+    ``SET LOCAL cursor_tuple_fraction = 1.0`` (measured 2026-12-23): ``fetch_dataframe``
+    streams through a server-side cursor, and the planner then biases every plan toward
+    fast startup. Bounded single-record extractions materialize the FULL result anyway, so
+    the cursor plan cost more than ten times the full-result plan (12.6 s vs 1.2 s on the
+    diagnosis chain of one person). This is a connection-local planner hint - it changes no
+    data, no schema and no read-only guarantee.
+    """
     with engine.connect() as connection:
         with connection.begin():
             if connection.dialect.name == "postgresql":
                 connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+                connection.exec_driver_sql("SET LOCAL cursor_tuple_fraction = 1.0")
             yield connection
 
 

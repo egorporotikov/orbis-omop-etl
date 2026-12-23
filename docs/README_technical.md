@@ -451,12 +451,20 @@ logged or exported.
 
 The VISIT_OCCURRENCE PostgreSQL runner also logs aggregate DQ metrics and
 counts grouped by `record_type`, `record_status`, and `quality_issues`. Metrics
-include included, excluded, invalid, and pending visits; missing start/end
-dates; unsupported `falltyp` values; and missing classification statuses.
-Only aggregate counts and issue categories are logged—never source identifiers,
-dates, or row-level records. Missing end dates are counted for diagnostics but
-remain allowed by the existing validator. The CSV quality report retains its
-existing summary-plus-detail structure.
+include source fall records; included, excluded, invalid, and pending visits;
+missing start/end dates; unsupported `falltyp` values; missing classification
+statuses; missing/invalid PERSON identifiers; CARE_SITE assignment states; and —
+when the transformed visits are passed in — `visits_with_visit_concept`,
+`visits_without_visit_concept`, `visits_with_type_concept`. A single aggregate
+`VISIT_OCCURRENCE DQ mapping …` line reports `mapping_mode`, `concepts_from`
+(`local_mapping_registry` or `none`), the pinned reviewer/date and the
+`care_site_rule` (e.g. `CS-D9`), so VISIT_OCCURRENCE reports in the same shape as
+VISIT_DETAIL and PERSON. The shared orchestrator `run_all_postgres_etl.py` emits
+the same diagnostics in its visit_occurrence stage. Only aggregate counts and
+issue categories are logged—never source identifiers, dates, or row-level
+records; non-scalar mapping status values are refused. Missing end dates are
+counted for diagnostics but remain allowed by the existing validator. The CSV
+quality report retains its existing summary-plus-detail structure.
 
 ## Cross-table and vocabulary validation
 
@@ -2486,8 +2494,9 @@ version approval is still not a load authorization.
 Egor Porotikov ordered the **preparation** of the single-record CONDITION load on 2026-12-22:
 find a candidate, verify the reference chain read-only, design the loader, execute no insert, keep
 the mapping approvals untouched. The plan lives in `docs/condition_single_load_plan.md`; no loader
-module was created (`tests/test_condition_readiness.py` keeps asserting its absence until an
-explicit named load authorization exists).
+module was created at that date (`tests/test_condition_readiness.py` kept asserting its absence;
+updated 2026-12-23: the loader was built on the owner's explicit single-load instruction - see the
+final section of this document).
 
 * **Measured candidate state (read-only, evidence in the gitignored
   `data/output/condition_single_candidate.json`):** no row satisfies all prerequisites at once.
@@ -2795,3 +2804,195 @@ four named (code, diagtypid 23) pairs; every other ICD-10-GM 2006 code stays unr
   (`catalog_version_pair_confirmed_by_code`), **10 load_ready** through the existing parent
   visit, 6 pair rows stay pending on CD-D8 (no parent visit in target), C pairs excluded
   (CD-D4), title gate `pairs_checked=24 held=0`, **writes 0** in every pass.
+
+## Shared orchestrator gained approved mapping for VISIT_DETAIL (2026-12-23)
+
+`run_all_postgres_etl.py` now offers `--mapping-mode shadow|approved` (default **shadow**, the
+previous behaviour). Approved wires the SHARED `resolve_approved_visit_detail_concepts` (signed
+registry + installed-vocabulary checks, pins `Visit 20211216` / `Type Concept 20260202`) into the
+visit_detail stage - no second mapping implementation, no new concepts, no write path. The five
+manual `--approved-*` flags stay the separate CLI path and are rejected together with
+`--mapping-mode approved`, mirroring the standalone runner. A resolver refusal fails only the
+visit_detail stage, applies no concepts, and logs its blockers; PERSON and VISIT_OCCURRENCE are
+untouched.
+
+* **Read-only E2E (2026-12-23, `--row-limit 5 --mapping-mode approved`):** resolver reports
+  `9201`/`32817 resolved_from=local_mapping_registry approved_by=Egor Porotikov`; VISIT_DETAIL
+  DQ: `load_ready=5 pending_validation=0 invalid=0 excluded=0
+  unapproved_concept_mappings=0 missing_parent_visits=0`, care_site from first station 5;
+  summary `person=ok, visit_occurrence=ok, visit_detail=ok failed=0 writes=0`. Shadow control
+  run: `pending=5 approval_pending`, exit 0 - unchanged behaviour.
+* **Tests:** 7 new synthetic orchestrator tests (shadow never calls the resolver; approved hands
+  the registry pair to the pipeline; unsigned/vocabulary-mismatch/scope-violation refusals fail
+  only the stage and never start the pipeline; the signed registry resolves through the stage;
+  parser guards). Regression: **645 passed / 11 skipped**, `unittest discover` OK. No loader, no
+  writes, no commit.
+
+## CONDITION_OCCURRENCE controlled single loader built - dry-run measured, first INSERT pending (2026-12-23)
+
+On the owner's explicit finalization instruction of 2026-12-23 (build the loader, dry-run it, the
+write authorization comes separately), the controlled single-load path exists:
+
+* **`load/condition_occurrence_load.py`** mirrors `load/visit_detail_load.py`: dry-run default
+  (`execute=False`), one transaction, references re-checked inside the write transaction, existing
+  target id = conflict (never an update). Contract = the installed 16-column v5.3 shape; the five
+  measured NOT NULL columns plus `visit_occurrence_id` (CD-D8 loader-enforced); status concept must
+  stay NULL (CD-D7); the type concept must equal the approved gate decision (CD-D9) and is
+  vocabulary-verified; the condition concept must be a currently-valid standard `Condition`
+  concept, never 0; PERSON and the parent visit must exist and the parent's `person_id` must match.
+* **`run_condition_occurrence_single_load.py`**: exactly one `--classification-key`; no
+  `--row-limit`, no selection mode, no bulk; a real INSERT needs `--execute` AND
+  `--authorize-single-condition-load` AND approved mapping mode (shadow refuses). The candidate is
+  proven only through the full approved pipeline (gate re-verified against the installed
+  vocabulary, mandatory title gate, contract validator) and must be exactly one `load_ready` row
+  for that key. Aggregate-only logging.
+* **Guards rewritten to the new reality** (the same named build instruction retired the absence
+  guards): `load/` holds exactly one `*condition*` file, `execute: bool = False`, exactly one
+  INSERT statement, and the parser offers no bulk option. The chain runner stays write-free.
+* **Re-measured (read-only, 2026-12-23):** installed `condition_occurrence` now carries a primary
+  key (`xpk_condition_occurrence`) and eight foreign keys toward concept/person/provider/
+  visit_detail/visit_occurrence - the 2026-12-22 dossier §12 "zero foreign keys" reading is
+  superseded; row count 0; the loader keeps every guard itself regardless.
+* **Read-only E2E (2026-12-23):** the SQL prefilter over the verified parent case 6350 returns
+  exactly the ten 2006-pair keys (15132-15135, 27985, 28028-28030, 62510-62511); the runner's full
+  approved dry-run for key 15132 measured one matching `load_ready` row, person total
+  `load_ready=10`, `approved_by=Egor Porotikov approved_at=2026-12-22`, `dry_run=True`,
+  `loaded_rows=0`, target still 0 rows, ~126 s (per-code vocabulary reads).
+* **Commands:** dry-run (default, cannot write):
+  `python run_condition_occurrence_single_load.py --classification-key <falldiagartid>`.
+  Execute (NOT yet run; needs the separate write authorization):
+  `python run_condition_occurrence_single_load.py --classification-key <falldiagartid> --execute --authorize-single-condition-load`.
+* **Tests:** 26 new synthetic SQLite tests (`tests/test_condition_single_load.py`: insert, missing
+  PERSON/parent, parent of another person, invalid/foreign-domain/tampered concepts, unapproved
+  gate, unconfirmed version, title-gate hold, ID conflict, idempotency, rollback via trigger,
+  dry-run default, missing authorization, bad key, contract). Regression: **677 passed / 11
+  skipped**, `unittest discover` OK. No insert executed, no commit.
+
+## CONDITION_OCCURRENCE first controlled single load executed successfully (2026-12-23)
+
+On the owner's separate named write authorization of 2026-12-23, the first real INSERT through
+`run_condition_occurrence_single_load.py` succeeded (`loaded_rows=1`, one `--classification-key`,
+approved mode, double flag). Evidence (aggregate only, no personal identifiers):
+
+* **Approved mapping path:** signed registry gate re-verified against the installed vocabulary on
+  the run (`approved_by=Egor Porotikov`, `approved_at=2026-12-22`); the row resolved through the
+  historical ICD-10-GM-2006 pair mechanism (dossier §17.6) to standard Condition concept
+  **439314** with type concept **32020**.
+* **PostgreSQL verification (read-only, 2026-12-23):** `condition_occurrence` holds exactly **1**
+  row; `condition_concept_id=439314`, `condition_type_concept_id=32020`,
+  `condition_status_concept_id` NULL (CD-D7), `condition_start_date` and `condition_source_value`
+  present; the PERSON reference is valid and equals the parent visit's person, and the
+  `visit_occurrence_id` points at the verified parent visit (CD-D8).
+* **Repeat dry-run over the same key (read-only, independently re-measured):**
+  `existing_id_conflicts=1`, `loaded_rows=0`, `dry_run=True`, target unchanged at 1 row - an
+  existing id stays a conflict, never an update.
+* **Status:** CONDITION_OCCURRENCE single-record ETL is complete and measured end to end. The
+  remaining nine load-ready pair rows of the verified parent case each need their own named
+  single-record authorization; **bulk loading remains NOT authorized and is implemented nowhere.**
+  Version 23 stays globally unconfirmed (only the four signed pairs are released), all other 2006
+  codes and unconfirmed catalog versions stay concept 0 + `pending_review`, the CD-D7 status
+  concept stays NULL, and diagnoses without a target parent visit stay `pending` (CD-D8).
+* **Regression after the load:** **677 passed / 11 skipped**, `unittest discover` OK. This
+  documentation step performed no database writes and no commits.
+## CONDITION_OCCURRENCE CD-D13 deduplication signed and implemented (2026-12-23)
+
+Egor Porotikov confirmed CD-D13 by name on 2026-12-23 (dossier 24.2 rule, 24.8 signature):
+strategy B - exactly one OMOP row per `falldiagnosenid`.
+
+* **Selection:** active rows only (CD-D1 unchanged), then `diagartid` 5 (discharge diagnosis) >
+  4 (department discharge) > 2 (admission) > others, then latest `feststdatum`, then smallest
+  `falldiagartid`. The selection chooses a documentation stage inside one diagnosis group; it
+  never selects a concept against another concept.
+* **Grandfathering is mandatory and stands above the chain:** if any classification id of a
+  group exists in the target, the whole group is done - no second insert, the loaded row is
+  never touched. Conflicting codes/catalog versions/target concepts inside one group keep every
+  row `pending_review` with reason `dedup_conflicting_group_no_selection_cd_d13` - never an
+  auto-pick.
+* **Architecture:** the single production home is `shared/condition_deduplication.py`, gated by
+  the signed `deduplication` block in `mappings/condition_occurrence_mapping.json` (the config
+  validator refuses an unsigned or drifted block at load time). Both runners execute it after the
+  transform and before validation; `transform/condition_occurrence_transform.py` and
+  `load/condition_occurrence_load.py` stay dedup-free (guard tests). CD-D10 is unchanged: the id
+  stays the `falldiagartid` of the selected row. New aggregate DQ reasons
+  `grandfathered_group_already_loaded_cd_d13` / `superseded_by_cd_d13_group_selection` appear in
+  the unified `CONDITION DQ` lines, which now also report resolver cache hits.
+* **Measured effect on the real case (read-only):** the ten former load-ready rows collapse to
+  **two insert candidates** (keys 15135 C54.8->198082, 62511 I89.8->435835); group 13342 is
+  grandfathered (the loaded 15132 stays the single target row), 0 conflicting groups. Each of
+  the two still needs its own named single-record authorization; bulk stays NOT authorized.
+* **Single-load behaviour under CD-D13:** a key whose row is superseded or whose group is
+  grandfathered aborts with an explicit CD-D13 note (0 load_ready rows) - the guard "exactly one
+  load_ready row per key" itself is unchanged.
+* **Tests:** 20 dedup tests (`tests/test_condition_deduplication.py`: signed-state guards,
+  reference selector, production selection, validator routing) plus 5 runner paths in
+  `tests/test_condition_single_load.py`; the loader tests strip the block
+  (`synthetic_approved_config(dedup=False)`) so loader and dedup stay separately proven.
+   **706 passed / 11 skipped**, `unittest discover` OK. No writes, no commits.
+
+## CONDITION single-load performance fixed - reflection cache, planner hint, stage timings (2026-12-23)
+
+The single-load dry-run was reported at >10 min; measured under instrumentation the same run
+took 148 s of which ~99 s was SQL. Three measured root causes, all fixed without touching any
+approval gate, mapping file, or the read-only contract:
+
+* **Re-reflection per repository call (~97 s of the 99 s SQL):** `VocabularyRepository._table`
+  reflected through `pg_catalog` on EVERY call (704 `pg_constraint` + 352 `pg_index`/`pg_class`/
+  `pg_opclass` statements per run). Table shapes are static within one run, so the repository
+  now keeps a thread-safe (`RLock`) per-instance `Table` cache. Result: 148.1 s -> 44.9 s,
+  SQL calls 3,678 -> 618, SQL time 99 s -> 17.6 s.
+* **Cursor plan bias (~11 s per diagnosis-chain query):** `fetch_dataframe` streams through a
+  server-side cursor, and PostgreSQL then plans for fast startup (`cursor_tuple_fraction`
+  0.1) - which is wrong for bounded results that are always fully materialized: the same
+  literal query cost 12.6 s under the cursor plan and 1.2 s under the full-result plan (proved
+  by A/B in one connection). `read_only_connection` now issues
+  `SET LOCAL cursor_tuple_fraction = 1.0` - a connection-local planner hint; the
+  `SET TRANSACTION READ ONLY` guarantee is unchanged and still asserted exactly. The two mock
+  guard tests were rewritten to assert the exact two-statement sequence, and a new test asserts
+  non-postgres connections receive neither pragma.
+* **Stage timings are now logged aggregate-only:** the single-load runner emits one line
+  `CONDITION single load timings (s): config=…, gate=…, extraction=…, catalog_years=…,
+  resolver_build=…, title_states=…, transform=…, cd_d13=…, validate=…, load=…`.
+
+Final measured dry-run (key 15135, read-only): **33.9 s** total (gate 2.8, extraction 8.3,
+transform 14.0, load 7.7, rest < 1.2) with bit-identical pipeline results before/after
+(67 candidates / 2 load_ready / 18 pending / 47 excluded, concepts_applied=2). The remaining
+extraction cost is two unavoidable full scans: `orbis.fall` has no index on `persnr`
+(5,270,740 rows) and `orbis.fall_diag_arten` has none on `fall_diagnosenid` (32,967,970 rows);
+DDL is out of scope for this repo - a `fall(persnr)` and `fall_diag_arten(fall_diagnosenid)`
+index is the recommendation to the datalake owner. Investigation used EXPLAIN WITHOUT ANALYZE
+and `pg_indexes` only. Tests: **707 passed / 11 skipped** (one new sqlite guard),
+`unittest discover` OK. No writes, no signed file touched.
+
+## Single-patient OMOP dry-run for all five tables implemented (2026-12-23)
+
+Decision Option B of 2026-12-23: one ORBIS patient id is now enough to prepare every dependent
+record for PERSON, VISIT_OCCURRENCE, VISIT_DETAIL, CARE_SITE (reference validation only) and
+CONDITION_OCCURRENCE in one run - `run_single_patient_omop_load.py --person-id <persnr>`.
+
+* **Reuse, no second engine:** the runner contains no extraction/mapping/transformation logic
+  of its own; it delegates to the shared PERSON pipeline, the registry-approved VISIT
+  pipeline, the signed VISIT_DETAIL pipeline, the CS-D9 care-site resolution and the full
+  approved CONDITION path with the mandatory title gate and the signed CD-D13 deduplication
+  (grandfathering reads the patient's already-installed target ids).
+* **Read-only by construction:** the parser offers exactly `--person-id`/`--batch-size`/
+  `--care-site-rule` - no `--execute`, no authorization flag; no loader import, no INSERT
+  anywhere (guard tests). Stage refusals (e.g. a revoked CONDITION gate) fail only their stage.
+* **Strict parent-first buckets:** every candidate lands in exactly one of
+  `already_in_target / load_ready / pending / excluded / invalid`. An existing parent is
+  reused; a missing parent is `pending` and is never treated as stored - so a valid-but-not-
+  yet-loaded person makes its visits pending, and details stay pending until their parent
+  visit really exists in the target.
+* **Measured dry-run (real schemas, read-only, 2026-12-23, one patient):** 5 cases / 3
+  completed visits (1 already_in_target, 2 load_ready) / 13 attendances in the signed scope
+  (1 already_in_target, 5 load_ready, 7 pending on missing parents) / 67 classifications
+  (2 load_ready = the two CD-D13 pair rows, 18 pending, 47 excluded incl. grandfathered and
+  superseded groups) / 5 care-site units, all verified in target; dedup
+  selected=24 superseded=26 grandfathered=4 conflicting=0; target rows unchanged
+  (visit_occurrence 1, visit_detail 1, condition_occurrence 1); writes=0, exit 0, 62 s.
+* **Future write mode:** planned only - `docs/single_patient_omop_load_write_plan.md`
+  (one transaction per patient, rollback on any conflict, idempotence through
+  already_in_target/CD-D13 grandfathering, resume by re-derivation, per-patient named
+  authorization; bulk stays excluded). Nothing in the runner performs writes.
+* **Tests:** 9 synthetic SQLite end-to-end tests in `tests/test_single_patient_omop_load.py`
+  (five-table classification, missing-parent semantics, id reuse, gate refusal, care-site
+  reference-only, write-path guards). Suite: **716 passed / 11 skipped**, unittest discover OK.

@@ -19,6 +19,14 @@ from typing import Any
 
 import pandas as pd
 
+from shared.condition_deduplication import (
+    DEDUP_REASON_CONFLICTING,
+    DEDUP_REASON_GRANDFATHERED,
+    DEDUP_REASON_SUPERSEDED,
+    DEDUP_STATE_CONFLICTING,
+    DEDUP_STATE_GRANDFATHERED,
+    DEDUP_STATE_SUPERSEDED,
+)
 from shared.condition_occurrence_mapping import (
     CONCEPT_STATE_TITLE_GATE_HELD,
     NO_MATCHING_CONCEPT_ID,
@@ -199,6 +207,14 @@ def _dq_reason(
     """The first gate that stops this record, or None when everything checks out."""
     if bool(row.get("_id_conflict")):
         return STATE_REJECTED, "duplicate_condition_occurrence_id_cd_d10"
+    dedup_state = row.get("_dedup_state")
+    if dedup_state is not None and not _is_missing(dedup_state):
+        if str(dedup_state) == DEDUP_STATE_CONFLICTING:
+            return STATE_PENDING_REVIEW, DEDUP_REASON_CONFLICTING
+        if str(dedup_state) == DEDUP_STATE_GRANDFATHERED:
+            return STATE_EXCLUDED, DEDUP_REASON_GRANDFATHERED
+        if str(dedup_state) == DEDUP_STATE_SUPERSEDED:
+            return STATE_EXCLUDED, DEDUP_REASON_SUPERSEDED
     if approved_concepts is None or str(row.get("_record_state")) == RECORD_STATE_PENDING_APPROVAL:
         return STATE_PENDING_APPROVAL, "approval_gate_closed_no_concept_may_be_written"
     if row["condition_occurrence_id"] is None or _is_missing(row["condition_occurrence_id"]):

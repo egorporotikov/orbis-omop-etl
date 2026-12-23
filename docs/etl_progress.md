@@ -1351,9 +1351,241 @@ diagtypid 23, alle übrigen 2006-Codes bleiben nicht freigegeben.
   CD-D4-ausgeschlossen, Titel-Gate `pairs_checked=24 held=0`, writes 0 in allen Pässen.
   Kein Commit, kein Push, keine Datenbank-Writes.
 
+## Gemeinsamer Orchestrator: VISIT_DETAIL mit Approved Mapping (Stand 23.12.2026, dreiunddreissigster Schritt)
+
+Auftrag: Beide VISIT-Pipelines im Orchestrator `run_all_postgres_etl.py` für die signierte
+Shared Mapping Engine öffnen — ohne zweite Mapping-Implementierung, ohne Schreibpfad.
+
+* **Neu:** `--mapping-mode shadow|approved` im Orchestrator (Default **shadow**, Verhalten wie
+  bisher). Approved verdrahtet ausschließlich den bestehenden
+  `shared.visit_detail_mapping.resolve_approved_visit_detail_concepts` (signierte Registry +
+  installiertes Vocabulary, Pins `Visit 20211216` / `Type Concept 20260202`); keine neuen
+  Konzepte, keine Kopie der Logik. Die fünf manuellen `--approved-*`-Flags bleiben der separate
+  CLI-Pfad und werden mit `--mapping-mode approved` abgelehnt (wie im Detail-Runner).
+  Eine Ablehnung des Resolvers lässt nur die visit_detail-Stufe scheitern (Blocker im Log,
+  keine Concepts), PERSON und VISIT_OCCURRENCE laufen unverändert weiter.
+* **Read-only-End-to-End (23.12.2026, `--row-limit 5 --mapping-mode approved`):**
+  person=ok, visit_occurrence=ok (approved, CS-D9, `care_site_from_first_station=5`),
+  visit_detail=ok — Resolver meldet 9201/32817 `resolved_from=local_mapping_registry`,
+  DQ: `load_ready=5`, `pending_validation=0`, `invalid=0`, `excluded=0`,
+  `unapproved_concept_mappings=0`, `missing_parent_visits=0`, care_site 5× Station;
+  Zusammenfassung `failed=0 writes=0`, Exit 0. Shadow-Gegenlauf: `pending=5`,
+  `approval_pending`, Exit 0 — altes Verhalten unverändert.
+* **Tests:** 7 neue synthetische Tests in `tests/test_run_all_postgres_etl.py` (Shadow ruft den
+  Resolver nie; Approved reicht die Registry-Freigabe durch; Unsigned-Blocker lassen nur die
+  Stufe scheitern und rufen die Pipeline nie; Vocabulary-Mismatch gegen die echte Pins lehnt ab;
+  aufgeweitetes Mapping-Ziel wird vom echten Contract abgelehnt; die signierte Registry löst
+  9201/32817 durch die Stufe; Parser lehnt `approved` + manuelle Flags sowie unbekannte Modi;
+  `--mapping-mode` hat keine Schreib-Optionen). Kein Schreibpfad eingeführt
+  (`test_module_contains_no_write_path` weiterhin grün). Gesamt: **645 passed / 11 skipped**,
+  `unittest discover` OK. Kein Commit, keine Datenbank-Writes.
+
+## Berichtvereinheitlichung: VISIT_OCCURRENCE-DQ im VISIT_DETAIL-Stil (Stand 23.12.2026, vierunddreissigster Schritt)
+
+Auftrag: Die VISIT_OCCURRENCE-Ausgabe an den DQ-Berichtsstil von VISIT_DETAIL und PERSON
+annähern — Detail-Metriken, Mapping-Status, gültige/abgelehnte Zählungen, CARE_SITE-Zuordnung,
+fehlende PERSON-Referenzen — ohne Mapping-Regeln, ohne Schreibpfad, ohne PII.
+
+* **Erweitert** (`reporting/visit_occurrence_report.py`, einzige Quelle, beide Aufrufer): neue
+  Metriken `source_fall_records`, `missing_person_identifiers`, `invalid_person_identifiers`
+  (aus den Validierungstexten, nie aus Werten), optionale `visits`-Zählungen
+  `visits_with_visit_concept` / `visits_without_visit_concept` / `visits_with_type_concept`
+  (NULL-Zählung, keine Concept-IDs im Code) und eine aggregierte Zeile
+  `VISIT_OCCURRENCE DQ mapping mapping_mode=… concepts_from=… approved_by=… approved_at=…
+  care_site_rule=…`; nicht-skalar Werte im Mapping-Status werden abgelehnt. Die bestehende
+  Gruppenausgabe (record_type/record_status/quality_issues) bleibt unverändert.
+* **Verdrahtet:** Orchestrator-Stufe `visit_occurrence` (`run_all_postgres_etl.py`) und
+  Aggregatpfad des Einzel-Runners (`run_visit_occurrence_postgres_etl.py`) geben dieselbe
+  Diagnose aus wie die Detail-Stufe; die bestehende CS-D9-Zusammenfassungszeile bleibt erhalten.
+* **Read-only-End-to-End (23.12.2026):** `run_all_postgres_etl.py --row-limit 5` meldet
+  `mapping mapping_mode=approved concepts_from=local_mapping_registry approved_by=Egor Porotikov
+  approved_at=2026-12-21 care_site_rule=CS-D9`, `source_fall_records=5`,
+  `missing_person_identifiers=0`, `invalid_person_identifiers=0`,
+  `care_site_from_first_station=5`, `visits_with_visit_concept=5`,
+  `visits_without_visit_concept=0`; `--mapping-mode approved` weiterhin
+  `person=ok, visit_occurrence=ok, visit_detail=ok | failed=0 writes=0`, Exit 0;
+  Einzel-Runner `--row-limit 50` zeigt `concepts_applied=True` mit derselben Signatur;
+  `run_cross_table_validation.py --row-limit 50` unverändert grün.
+* **Tests:** 6 neue synthetische Tests (`tests/test_visit_occurrence_diagnostics.py`:
+  PERSON-Referenzzähler, visits-Abdeckung, fehlende Concept-Spalte wird abgelehnt,
+  Mapping-Zeile PII-frei, nicht-skalar Mapping-Status abgelehnt; plus ein
+  Orchestrator-Test, dass die Stufe Besuche und Mapping-Status durchreicht). Gesamt:
+  **651 passed / 11 skipped**, `unittest discover` OK. Keine Mapping-Regel geändert, kein
+  Commit, keine Datenbank-Writes.
+
+## CONDITION_OCCURRENCE: kontrollierter Einzel-Loader gebaut, Dry-run gemessen, Erst-Insert offen (Stand 23.12.2026, fünfunddreissigster Schritt)
+
+Auftrag: CONDITION_OCCURRENCE technisch vollständig abschließen und den kontrollierten Einzel-Load
+vorbereiten - Loader nach dem Muster von `load/visit_detail_load.py`, Dry-run als Default,
+Schreiben nur mit Doppel-Flag, kein Bulk, keine Writes, keine neuen Freigaben.
+
+* **Neu:** `load/condition_occurrence_load.py` (16-Spalten-Installvertrag, fünf NOT NULL plus
+  `visit_occurrence_id` Pflicht, Status-Concept NULL nach CD-D7, Typ-Concept muss exakt die
+  Gate-Entscheidung sein, Concept 0 abgelehnt, Condition-Concept nur als gültiges Standard-
+  `Condition`-Concept, PERSON- und Elternbesuch-Prüfung inklusive Personen-Gleichheit des
+  Elternbesuchs in derselben Transaktion, vorhandene ID = Konflikt, nie Update) und
+  `run_condition_occurrence_single_load.py` (genau ein `--classification-key`, kein `--row-limit`,
+  kein Bulk; Insert nur bei `--execute` **und** `--authorize-single-condition-load`; Kandidat
+  ausschließlich über den vollen approved Pfad: Gate gegen installiertes Vocabulary, Titel-Gate,
+  Validator; genau ein `load_ready` für den Schlüssel, sonst Abbruch mit aggregierten Gründen).
+* **Guards umgeschrieben:** die beiden Loader-Abwesenheits-Guards
+  (`tests/test_condition_readiness.py`, `tests/test_condition_rule_demonstration.py`) prüfen jetzt
+  die neue Realität (Loader existiert genau einmal, Dry-run-Default, genau ein INSERT, keine
+  Bulk-Optionen im Parser); der Ketten-Runner bleibt write-frei, sein Schlusssatz verweist auf die
+  Doppel-Flag-Pflicht des Einzel-Loaders.
+* **Nachmessung (read-only, 23.12.2026):** die installierte `condition_occurrence` hat inzwischen
+  PK `xpk_condition_occurrence` und acht FK (concept/person/provider/visit_detail/
+  visit_occurrence) - die „keine Fremdschlüssel"-Messung von §12 (22.12.) ist überholt; Zeilenzahl 0.
+* **Tests:** 26 neue synthetische Offline-Tests `tests/test_condition_single_load.py` (Insert,
+  fehlende PERSON, fehlender Elternbesuch, Elternbesuch anderer Person, ungültiges/Domain-falsches
+  Concept, manipuliertes Typ-Concept, fehlende Freigabe, Version unbestätigt, Titel-Gate-Halt,
+  ID-Konflikt, Idempotenz, Rollback per Insert-Trigger, dry-run-Default, Autorisierungs- und
+  Schlüsselfehler, 16-Spalten-Vertrag). Gesamt: **677 passed / 11 skipped**, `unittest discover` OK.
+* **Read-only-End-to-End gegen die echten Schemas (23.12.2026):** Präfilter auf Elternfall 6350 =
+  genau die zehn 2006-Paar-Schlüssel; Dry-run des neuen Runners über Schlüssel 15132: 1 Treffer,
+  Person-`load_ready=10`, `approved_by=Egor Porotikov`, `approved_at=2026-12-22`, `loaded_rows=0`,
+  Ziel unverändert 0 Zeilen, Laufzeit ≈ 126 s. Dossier §14.6 ergänzt (Messprotokoll).
+* **Konkreter Dry-run:** `python run_condition_occurrence_single_load.py --classification-key <falldiagartid>`.
+  **Konkreter Execute (noch nicht ausgeführt, Schreibfreigabe steht aus):**
+  `python run_condition_occurrence_single_load.py --classification-key <falldiagartid> --execute --authorize-single-condition-load`.
+  Kein Insert, keine Commits, keine Datenbank-Writes.
+
+## CONDITION_OCCURRENCE: erster erfolgreicher kontrollierter Einzel-Load (Stand 23.12.2026, sechsunddreissigster Schritt)
+
+Der Auftraggeber hat am 23.12.2026 auf seine separate namentliche Schreibautorisierung hin den
+**ersten Execute des kontrollierten CONDITION-Einzel-Loads** ausgeführt. Dieser Abschnitt
+dokumentiert das Messergebnis (aggregiert, ohne personenbezogene Kennungen) - keine Signatur,
+keine neue Freigabe.
+
+* **Erster Execute:** `loaded_rows=1` über den Doppel-Flag-Pfad
+  (`--execute --authorize-single-condition-load`, ein `--classification-key`, approved mode);
+  die Zeile verlässt den vollen approved Pfad: signierte Registry (Gate `Egor Porotikov`,
+  `2026-12-22`), historisches ICD-10-GM-2006-Paar-Mapping (freigegebene Paar-Bestätigung nach
+  Dossier §17.6), Ziel-Concept **439314**, Condition-Type **32020**.
+* **PostgreSQL-Verifikation (read-only, 23.12.2026):** `condition_occurrence` enthält genau **1**
+  Zeile; `condition_concept_id = 439314`, `condition_type_concept_id = 32020`,
+  `condition_status_concept_id` NULL (CD-D7), `condition_start_date` gesetzt,
+  `condition_source_value` gefüllt; PERSON-Referenz gültig und identisch mit der Person des
+  Elternbesuchs (`person_id` == Eltern-`person_id`), `visit_occurrence_id` referenziert den
+  geprüften Elternbesuch (CD-D8); Eltern-`visit_occurrence` weiterhin genau 1 Zeile.
+* **Wiederholungs-Dry-run (read-only, 23.12.2026, unabhängig nachgemessen):** über denselben
+  Schlüssel: `existing_id_conflicts=1`, `loaded_rows=0`, `dry_run=True`, Ziel danach unverändert 1
+  Zeile - vorhandene ID bleibt Konflikt, nie Update; Idempotenz und Doppel-Flag-Wache wirken.
+* **Abschlussstatus:** PERSON ✔ (1 real geladen), VISIT_OCCURRENCE ✔ (1 real geladen),
+  VISIT_DETAIL: Loader nur synthetisch verifiziert, die eine Zielzeile bleibt in der Provenienz
+  ungeklärt (bestehender offener Punkt), CARE_SITE ✔ (Identitätsmapping, Reconciliation
+  Pflichtprüfung), **CONDITION_OCCURRENCE: Einzel-ETL erfolgreich** - die Kette
+  PERSON → VISIT_OCCURRENCE → CONDITION_OCCURRENCE ist damit mit echtem Zielschreiber gemessen.
+* **Verbleibende Einschränkungen (unverändert bewusst):** Bulk-Load ist **nicht freigegeben** und
+  bleibt nirgends implementierbar (kein Bulk-Pfad, kein `--row-limit` im Einzel-Runner); die
+  übrigen neun `load_ready`-Paarzeilen des Elternfalls brauchen jeweils eigene namentliche
+  Einzel-Autorisierungen; Version 23 bleibt insgesamt unbestätigt (nur die vier signierten Paare);
+  die restlichen 2006-Codes und alle nicht freigegebenen `diagtypid` bleiben Concept 0 +
+  `pending_review`; CD-D7-Status-Concept bleibt NULL; Diagnosen ohne Ziel-Elternbesuch bleiben
+  `pending` (CD-D8); Titel-Gate und Datums-Wache bleiben Pflicht; Dagger-Strip bleibt aus.
+* **Tests/Regression nach dem Load:** **677 passed / 11 skipped**, `unittest discover` OK. Keine
+  weiteren Datenbank-Writes durch diese Dokumentation, keine Commits/Pushes.
+
+## CONDITION_OCCURRENCE: CD-D13 Deduplizierung bestätigt und implementiert (Stand 23.12.2026, siebenunddreissigster Schritt)
+
+Egor Porotikov bestätigte am 23.12.2026 namentlich **CD-D13** (Dossier §24.2/§24.8): Strategie B -
+genau eine OMOP-Zeile je `falldiagnosenid` -, Auswahl nur unter aktiven Klassifizierungen nach
+`diagartid` 5 > 4 > 2, spätestem `feststdatum`, kleinster `falldiagartid`; **Grandfathering
+verpflichtend** (eine im Ziel vertretene Gruppe wird nie zweizeilig, die geladene Zeile bleibt
+unangetastet); widersprüchliche Gruppen (Code/Version/Concept) bleiben ausnahmslos
+`pending_review`. Erfassung und Umsetzung:
+
+* **Registry:** signierter `deduplication`-Block in `mappings/condition_occurrence_mapping.json`
+  (`approved_by Egor Porotikov`, `approved_at 2026-12-23`, Kette + Grandfathering machine-checked);
+  der Konfig-Validator verwirft unsignierte oder abgedriftete Blöcke beim Laden.
+* **Produktion:** einzige Heimat `shared/condition_deduplication.py`, ausgeführt vom
+  Single-Load-Runner und vom Chain-Runner (approved mode) nach dem Transform, vor der Validierung;
+  Transform und Loader bleiben dedup-frei (Guards). CD-D10 unverändert (ID = `falldiagartid` der
+  gewählten Zeile). Neue aggregierte DQ-Gründe für grandfathered/superseded/conflicting; die
+  Unified-DQ-Zeilen (`CONDITION DQ …`) melden jetzt auch die Resolver-Cachetreffer.
+* **Messung am echten Fall (read-only, nach der Umstellung):** die 10 bisherigen
+  `load_ready`-Zeilen schrumpfen auf **2 Insert-Kandidaten** (Schlüssel 15135 C54.8→198082 und
+  62511 I89.8→435835); Gruppe 13342 ist grandfathered (4 Zeilen), 0 widersprüchliche Gruppen;
+  die geladene Zeile 15132 bleibt die einzige Zielzeile. Jede der beiden verbleibenden Zeilen
+  braucht weiterhin ihre eigene namentliche Einzel-Autorisierung.
+* **Was sich nicht ändert:** keine Bulk-Freigabe, kein Bulk-Pfad; alle bestehenden Approval-Gates,
+  Titel-Gate, Datums-Wache und Doppel-Flag-Wachen unverändert.
+* **Regression:** **706 passed / 11 skipped**, `unittest discover` OK (u. a. 20 Dedup-Tests und
+  5 Runner-CD-D13-Pfade; Loader-Tests laufen bewusst ohne den Dedup-Block, damit beide Regeln
+  getrennt bewiesen bleiben). Keine Writes, keine Commits/Pushes.
+
+## CONDITION_OCCURRENCE: Single-Load deutlich beschleunigt – Reflexions-Cache und Planer-Hinweis (Stand 23.12.2026, achtunddreissigster Schritt)
+
+Der trockene Einzellauf wurde mit >10 Minuten berichtet; instrumentiert gemessen dauerte
+derselbe Lauf 148 s, davon ~99 s SQL. Drei Messbefunde, alle ohne Eingriff in Approval-Gates,
+signierte Dateien oder die Read-only-Zusage behoben:
+
+* **Reflexion bei jedem Repository-Aufruf (~97 s von 99 s SQL):** `VocabularyRepository._table`
+  reflektierte jeden Aufruf erneut über `pg_catalog` (704 `pg_constraint`- plus 352
+  `pg_index`/`pg_class`/`pg_opclass`-Abfragen pro Lauf). Die Tabellenform ist innerhalb eines
+  Laufs statisch, deshalb puffert das Repository die `Table`-Objekte jetzt pro Instanz
+  (thread-sicher). Wirkung: 148,1 s -> 44,9 s, SQL-Aufrufe 3.678 -> 618, SQL-Zeit 99 s -> 17,6 s.
+* **Cursor-Plan des Planner-Hinweises:** `fetch_dataframe` holt über Server-Cursor; PostgreSQL
+  plant dann auf schnellen Start (`cursor_tuple_fraction` 0.1) - bei stets vollständig
+  geholten, begrenzten Ergebnissen falsch: dieselbe Query 12,6 s unter Cursor-Plan gegen 1,2 s
+  unter Vollergebnis-Plan (A/B in einer Verbindung gemessen). `read_only_connection` setzt jetzt
+  verbindungslokal `SET LOCAL cursor_tuple_fraction = 1.0`; die Zusage
+  `SET TRANSACTION READ ONLY` bleibt unverändert und wird weiter exakt geprüft (die beiden
+  Mock-Guard-Tests prüfen nun die genaue Zwei-Statement-Folge, ein neuer Test prüft, dass
+  Nicht-PostgreSQL-Verbindungen keinen der Hinweise erhalten).
+* **Stufen-Timings** werden im Single-Load-Runner aggregiert protokolziert
+  (`CONDITION single load timings (s): …`), ohne Zeilenwerte oder Kennungen.
+
+Endmessung des trockenen Laufs (Schlüssel 15135, read-only): **33,9 s** gesamt
+(gate 2,8 / extraction 8,3 / transform 14,0 / load 7,7), Pipeline-Ergebnis vor/nach
+deckungsgleich (67 Kandidaten / 2 load_ready / 18 pending / 47 excluded, concepts_applied=2).
+Restkosten sind zwei unausweichliche Vollscans, da DDL außerhalb dieses Repos liegt:
+`orbis.fall` ohne Index auf `persnr` (5.270.740 Zeilen) und `orbis.fall_diag_arten` ohne Index
+auf `fall_diagnosenid` (32.967.970 Zeilen) - Empfehlung an die Datenlake-Verantwortung.
+Untersucht wurde nur mit EXPLAIN ohne ANALYZE und `pg_indexes`. **Regression: 707 passed /
+11 skipped**, `unittest discover` OK. Keine Writes, keine signierte Datei geändert, keine
+Commits/Pushes.
+
+## Single-Patient-Import über alle fünf OMOP-Tabellen als Read-only-Dry-run (Stand 23.12.2026, neununddreissigster Schritt)
+
+Auf Entscheidung „Option B" vom 23.12.2026: eine einzige ORBIS-Patienten-Nummer genügt jetzt,
+um alle zugehörigen Datensätze für PERSON, VISIT_OCCURRENCE, VISIT_DETAIL, CARE_SITE (nur
+Referenzprüfung) und CONDITION_OCCURRENCE in einem Lauf vorzubereiten -
+`run_single_patient_omop_load.py --person-id <persnr>`.
+
+* **Wiederverwendung statt zweiter Engine:** der Runner enthält keine eigene Extraktions-,
+  Mapping- oder Transformationslogik; jede Stufe delegiert an die bestehende PERSON-Pipeline,
+  die VISIT-Pipeline mit Registry-Freigaberegeln, die VISIT_DETAIL-Pipeline mit dem
+  unterzeichneten Concept-Paar, die CS-D9-Care-Site-Auflösung und den vollständigen
+  approved CONDITION-Pfad samt Pflicht-Titel-Gate und signierter CD-D13-Deduplizierung
+  (Grandfathering liest die bereits installierten Ziel-IDs des Patienten).
+* **Read-only by construction:** der Parser bietet genau `--person-id`, `--batch-size`,
+  `--care-site-rule` - kein `--execute`, keine Autorisierung; kein Loader-Import, keine
+  INSERT-Statement (Guard-Tests). Eine verweigerte Freigabe (z. B. CONDITION-Gate) lässt nur
+  ihre eigene Stage scheitern.
+* **Klassen und Parent-Reihenfolge:** jede Kandidatenzeile landet in genau einem Bucket
+  `already_in_target / load_ready / pending / excluded / invalid`; vorhandene Eltern werden
+  wiederverwendet, fehlende Eltern bleiben `pending` und gelten nie als gespeichert (ein
+  gültiger, aber noch nicht geladener Patient macht seine Besuche `pending`; Details bleiben
+  `pending`, bis der Elternbesuch wirklich im Ziel existiert).
+* **Messung am echten Patienten (read-only, 23.12.2026):** 5 Fälle / 3 abgeschlossene Besuche
+  (1 bereits im Ziel, 2 ladebereit) / 13 Aufenthalte im freigegebenen Umfang (1 bereits im
+  Ziel, 5 ladebereit, 7 `pending` auf fehlende Eltern) / 67 Klassifizierungen
+  (2 ladebereit = die beiden CD-D13-Paarzeilen, 18 `pending`, 47 `excluded` inkl.
+  grandfathered/superseded) / 5 Organisationseinheiten, alle im Ziel verifiziert; Dedup
+  selected=24 superseded=26 grandfathered=4 conflicting=0; Zielzeilen unverändert
+  (visit_occurrence 1, visit_detail 1, condition_occurrence 1); writes=0, Exit 0, 62 s.
+* **Geplanter Schreibmodus:** nur als Plan - `docs/single_patient_omop_load_write_plan.md`
+  (eine Transaktion je Patient, Rollback bei jedem Konflikt, Idempotenz über
+  already_in_target/CD-D13-Grandfathering, Wiederaufnahme durch Neableitung, namentliche
+  Einzel-Patienten-Autorisation; Bulk bleibt ausgeschlossen). Nichts im Runner schreibt.
+* **Regression:** 9 synthetische SQLite-End-to-End-Tests
+  (`tests/test_single_patient_omop_load.py`), gesamt **716 passed / 11 skipped**,
+  `unittest discover` OK. Keine Writes, keine Commits/Pushes.
+
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 620 bestandene Tests am 22.12.2026 (`python -m pytest tests`, inklusive 11 übersprungener Opt-in-Integrationstests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet) und 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing) hinzu.
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 716 bestandene Tests am 23.12.2026 (`python -m pytest tests`, inklusive 11 übersprungener Opt-in-Integrationstests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet) und 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing) hinzu.
  Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader und der CARE_SITE-Abgleich sind nur synthetisch verifiziert; der CARE_SITE-Abgleich wurde zusätzlich read-only gegen die echten Schemas ausgeführt. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 Für die Kette PERSON → VISIT_OCCURRENCE → VISIT_DETAIL gibt es zwei geprüfte Ebenen: synthetische Parent-First-Integrationstests (`tests/test_parent_first_integration.py`, echte Guard-Runner auf In-Memory-SQLite, ohne Datenbankzugriff) und einen gemeinsamen Read-only-Prüfbefehl `run_all_postgres_etl.py`, der alle drei Pipelines gegen eine gemeinsame Engine in Abhängigkeitsreihenfolge ausführt (`shared/db_engine.database_engine`). Der Prüfbefehl besitzt weder `--execute` noch eine Autorisierung noch ein Datensatzkennzeichen und kann daher nicht schreiben; die Stage-Ausgabe ist aggregiert. Verifiziert am 18.12.2026 mit `--row-limit 5`: alle drei Stufen `ok`, `writes=0`, Exit-Code 0, Zielzeilenzahlen unverändert (person 1.640.060, visit_occurrence 1, visit_detail 0, care_site 9.838). Die VISIT_DETAIL-Stufe meldet dabei `approval_pending`, was die fehlende Fachfreigabe von einem technischen Fehler trennt.

@@ -668,3 +668,121 @@ def format_condition_transformation_lines(report: Mapping[str, Any]) -> list[str
             )
     lines.append("  auto selection performed: false")
     return lines
+
+
+DQ_BUCKET_COLUMNS = ("pending", "excluded", "rejected")
+
+DQ_CANDIDATE_STATE_COLUMNS = (
+    ("code_state_counts", "_code_state", False),
+    ("concept_state_counts", "_concept_state", False),
+    ("compatibility_state_counts", "_compatibility_state", True),
+    ("title_gate_state_counts", "_title_gate_state", True),
+    ("catalog_date_state_counts", "_catalog_date_state", True),
+)
+
+
+def summarize_condition_dq_diagnostics(
+    outcome: Any,
+    candidates: pd.DataFrame | None = None,
+    *,
+    load_result: Any = None,
+    resolver_report: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Aggregate-only DQ view: bucket counts, per-bucket reasons, state breakdowns, load result.
+
+    Purely aggregate: no concept code, no source value, no identifier ever leaves here.
+    """
+    summary = outcome.summary()
+    report: dict[str, Any] = {
+        "total_candidates": summary["total_candidates"],
+        "load_ready": summary["load_ready"],
+        "pending": summary["pending"],
+        "excluded": summary["excluded"],
+        "rejected": summary["rejected"],
+        "concepts_applied": summary["concepts_written"],
+        "reason_counts": {
+            bucket: _value_counts(getattr(outcome, bucket)["_dq_reason"])
+            if len(getattr(outcome, bucket)) and "_dq_reason" in getattr(outcome, bucket)
+            else {}
+            for bucket in DQ_BUCKET_COLUMNS
+        },
+        **{key: {} for key, _column, _dropna in DQ_CANDIDATE_STATE_COLUMNS},
+        "auto_selection_performed": False,
+    }
+    if candidates is not None:
+        for key, column, dropna in DQ_CANDIDATE_STATE_COLUMNS:
+            if column in candidates:
+                series = candidates[column].dropna() if dropna else candidates[column]
+                report[key] = _value_counts(series)
+    if load_result is not None:
+        report["load"] = {
+            "dry_run": bool(load_result.dry_run),
+            "loaded_rows": int(load_result.loaded_rows),
+            "existing_id_conflicts": int(load_result.existing_id_conflicts),
+        }
+    if resolver_report is not None:
+        report["resolver"] = {
+            "resolutions": resolver_report.get("resolutions"),
+            "distinct_pairs": resolver_report.get("distinct_pairs"),
+            "cache_hits": resolver_report.get("cache_hits"),
+        }
+    return report
+
+
+def log_condition_quality_diagnostics(
+    outcome: Any,
+    candidates: pd.DataFrame | None = None,
+    logger: Any = None,
+    *,
+    load_result: Any = None,
+    resolver_report: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Emit unified aggregate CONDITION DQ log lines; never a row, code, or identifier."""
+    report = summarize_condition_dq_diagnostics(
+        outcome, candidates, load_result=load_result, resolver_report=resolver_report
+    )
+    log = logger.info if logger is not None else None
+    if log is not None:
+        log(
+            "CONDITION DQ metric total_candidates=%d load_ready=%d pending=%d excluded=%d "
+            "rejected=%d concepts_applied=%d",
+            report["total_candidates"],
+            report["load_ready"],
+            report["pending"],
+            report["excluded"],
+            report["rejected"],
+            report["concepts_applied"],
+        )
+        for bucket in DQ_BUCKET_COLUMNS:
+            reasons = report["reason_counts"].get(bucket) or {}
+            if reasons:
+                log(
+                    "CONDITION DQ %s_reason %s",
+                    bucket,
+                    ", ".join(f"{name}={count}" for name, count in sorted(reasons.items())),
+                )
+        for key, _column, _dropna in DQ_CANDIDATE_STATE_COLUMNS:
+            states = report.get(key)
+            if states:
+                log(
+                    "CONDITION DQ %s %s",
+                    key.replace("_counts", ""),
+                    ", ".join(f"{name}={count}" for name, count in sorted(states.items())),
+                )
+        load = report.get("load")
+        if load:
+            log(
+                "CONDITION DQ load dry_run=%s loaded_rows=%d existing_id_conflicts=%d",
+                load["dry_run"],
+                load["loaded_rows"],
+                load["existing_id_conflicts"],
+            )
+        resolver = report.get("resolver")
+        if resolver:
+            log(
+                "CONDITION DQ resolver resolutions=%s distinct_pairs=%s cache_hits=%s",
+                resolver["resolutions"],
+                resolver["distinct_pairs"],
+                resolver["cache_hits"],
+            )
+    return report

@@ -86,6 +86,9 @@ CONDITION_METADATA_COLUMNS = (
     "_dagger_stripped",
     "_diagnosis_code",
     "_catalog_version_id",
+    "_diagnosis_key",
+    "_diagnosis_kind_id",
+    "_determined_at",
 )
 
 PLAUSIBLE_MIN_DATE = date(1900, 1, 1)
@@ -367,11 +370,15 @@ def transform_condition_occurrence(
         version = None if _is_missing(version) else int(version)
         candidate["_diagnosis_code"] = code
         candidate["_catalog_version_id"] = version
+        candidate["_diagnosis_key"] = row.get("diagnosis_key")
+        kind = row.get("diagnosis_kind_id")
+        candidate["_diagnosis_kind_id"] = None if _is_missing(kind) else int(kind)
 
         case = cases_by_id.get(diagnosis.get("case_id"))
         window = windows_by_case.get(diagnosis.get("case_id"))
         candidate["_start_state"] = START_STATE_UNPARSEABLE
         determined = _to_date(row.get("determined_at"))
+        candidate["_determined_at"] = determined
         if determined is None and not _is_missing(row.get("determined_at")):
             candidate["_start_state"] = START_STATE_UNPARSEABLE
         start_date, start_state = _resolve_start_state(determined, case, window, as_of)

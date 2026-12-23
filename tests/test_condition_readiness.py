@@ -283,10 +283,26 @@ class ConditionApprovalGateTests(unittest.TestCase):
         self.assertEqual(
             gate["pending_reason"], "code_changed_or_removed_vs_reference_cd_d6a"
         )
-        self.assertFalse(
-            Path("load", "condition_occurrence_load.py").exists(),
-            "rule approval is not a load authorization: the loader stays absent",
-        )
+        # The loader was built on 2026-12-23 by the owner's explicit single-load instruction
+        # (docs/condition_single_load_plan.md section 4). The original guard - "the loader stays
+        # absent" - was retired by that decision, not by the rule approval. What stays enforced
+        # is the shape of the loader: dry-run default, double-flag writes, single row, no bulk.
+        loader_path = Path("load", "condition_occurrence_load.py")
+        self.assertTrue(loader_path.exists())
+        loader_source = loader_path.read_text(encoding="utf-8")
+        self.assertIn("execute: bool = False", loader_source)
+        self.assertEqual(loader_source.count("connection.execute(condition_table.insert()"), 1)
+        runner_path = Path("run_condition_occurrence_single_load.py")
+        self.assertTrue(runner_path.exists())
+        runner_source = runner_path.read_text(encoding="utf-8")
+        self.assertIn("--authorize-single-condition-load", runner_source)
+        import re as _re
+
+        for bulk_option in ("--row-limit", "--selection-mode", "--person-limit"):
+            self.assertIsNone(
+                _re.search(r'add_argument\(\s*"' + bulk_option, runner_source),
+                f"the single-load runner must never offer {bulk_option}",
+            )
         transformer_source = Path("transform", "condition_occurrence_transform.py").read_text(
             encoding="utf-8"
         )

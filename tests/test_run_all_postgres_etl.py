@@ -1,10 +1,11 @@
-"""Synthetic tests for the single-command read-only pipeline orchestrator.
+﻿"""Synthetic tests for the single-command read-only pipeline orchestrator.
 
 These tests use fake stages and a stubbed loader boundary; they never open a database
 connection, never read .env, and assert that the command cannot write.
 """
 
 from pathlib import Path
+import json
 import sys
 from types import SimpleNamespace
 import unittest
@@ -222,15 +223,18 @@ class StageDetailTests(unittest.TestCase):
             "person": orchestrator.run_person_postgres_end_to_end_dry_run,
             "visit": orchestrator.run_visit_occurrence_postgres_etl,
             "visit_pipeline": orchestrator.run_visit_occurrence_postgres_pipeline,
+            "visit_diagnostics": orchestrator.log_visit_occurrence_quality_diagnostics,
             "detail": orchestrator.run_visit_detail_postgres_etl,
             "diagnostics": orchestrator.log_visit_detail_quality_diagnostics,
         }
         self.addCleanup(self._restore)
+        orchestrator.log_visit_occurrence_quality_diagnostics = lambda *a, **k: ({}, None)
 
     def _restore(self) -> None:
         orchestrator.run_person_postgres_end_to_end_dry_run = self.original["person"]
         orchestrator.run_visit_occurrence_postgres_etl = self.original["visit"]
         orchestrator.run_visit_occurrence_postgres_pipeline = self.original["visit_pipeline"]
+        orchestrator.log_visit_occurrence_quality_diagnostics = self.original["visit_diagnostics"]
         orchestrator.run_visit_detail_postgres_etl = self.original["detail"]
         orchestrator.log_visit_detail_quality_diagnostics = self.original["diagnostics"]
 
@@ -314,6 +318,37 @@ class StageDetailTests(unittest.TestCase):
         self.assertIn("concepts_from=local_mapping_registry", detail)
         self.assertIn("approved_by=synthetic-reviewer", detail)
 
+    def test_visit_stage_reports_unified_dq_diagnostics(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_run(engine, **kwargs):
+            return (
+                pd.DataFrame(),
+                pd.DataFrame({"visit_occurrence_id": [1, 2], "visit_concept_id": [1, 2]}),
+                pd.DataFrame(
+                    {
+                        "record_type": ["fall", "fall"],
+                        "record_status": ["included", "excluded"],
+                    }
+                ),
+                _care_site_resolution(),
+            )
+
+        def fake_diagnostics(quality_records, logger, **kwargs):
+            captured["visits"] = kwargs.get("visits")
+            captured["mapping_status"] = kwargs.get("mapping_status")
+
+        orchestrator.run_visit_occurrence_postgres_pipeline = fake_run
+        orchestrator.log_visit_occurrence_quality_diagnostics = fake_diagnostics
+        orchestrator._visit_occurrence_stage(None, _context(row_limit=5))
+
+        self.assertEqual(len(captured["visits"]), 2)
+        status = captured["mapping_status"]
+        self.assertEqual(status["mapping_mode"], "approved")
+        self.assertEqual(status["concepts_from"], "local_mapping_registry")
+        self.assertEqual(status["approved_by"], "synthetic-reviewer")
+        self.assertEqual(status["care_site_rule"], "CS-D9")
+
     def test_detail_stage_reports_the_approval_gate(self) -> None:
         quality = pd.DataFrame({"record_type": [], "record_status": []})
 
@@ -338,6 +373,303 @@ class StageDetailTests(unittest.TestCase):
         )
         self.assertIn("approval_supplied", supplied)
         self.assertIn("care_site_rule=station_then_department", supplied)
+
+
+class ApprovedMappingModeTests(unittest.TestCase):
+    """--mapping-mode wires the SHARED VISIT_DETAIL resolver into the stage; nothing else applies concepts."""
+
+    def setUp(self) -> None:
+        self.original = {
+            "detail": orchestrator.run_visit_detail_postgres_etl,
+            "diagnostics": orchestrator.log_visit_detail_quality_diagnostics,
+            "resolver": orchestrator.resolve_approved_visit_detail_concepts,
+        }
+        self.addCleanup(self._restore)
+        orchestrator.log_visit_detail_quality_diagnostics = lambda *_: None
+        self.passed_concepts: list[object] = []
+        self.detail_calls = 0
+
+    def _restore(self) -> None:
+        orchestrator.run_visit_detail_postgres_etl = self.original["detail"]
+        orchestrator.log_visit_detail_quality_diagnostics = self.original["diagnostics"]
+        orchestrator.resolve_approved_visit_detail_concepts = self.original["resolver"]
+
+    def _fake_detail_run(self, engine, **kwargs):
+        self.detail_calls += 1
+        self.passed_concepts.append(kwargs["approved_concepts"])
+        quality = pd.DataFrame({"record_type": [], "record_status": []})
+        return pd.DataFrame({"visit_detail_id": [1]}), pd.DataFrame(), quality
+
+    def test_shadow_mode_never_calls_the_approved_resolver(self) -> None:
+        orchestrator.run_visit_detail_postgres_etl = self._fake_detail_run
+
+        def forbidden(engine, **kwargs):  # pragma: no cover - must never run
+            raise AssertionError("shadow mode must not resolve approved concepts")
+
+        orchestrator.resolve_approved_visit_detail_concepts = forbidden
+        detail = orchestrator._visit_detail_stage(
+            None, _context(mapping_mode="shadow")
+        )
+
+        self.assertIn("mapping_mode=shadow approval_pending", detail)
+        self.assertEqual(self.passed_concepts, [None])
+
+    def test_approved_mode_applies_the_registry_resolved_pair(self) -> None:
+        orchestrator.run_visit_detail_postgres_etl = self._fake_detail_run
+        sentinel = SimpleNamespace(approved_by="synthetic-reviewer")
+        calls: list[tuple[object, str]] = []
+
+        def fake_resolver(engine, *, target_schema):
+            calls.append((engine, target_schema))
+            return SimpleNamespace(
+                approvals=sentinel,
+                as_report=lambda: {"mapping_mode": "approved", "applied_to_transformation": True},
+            )
+
+        orchestrator.resolve_approved_visit_detail_concepts = fake_resolver
+        detail = orchestrator._visit_detail_stage(
+            None, _context(mapping_mode="approved")
+        )
+
+        self.assertEqual(calls, [(None, "dev_omop")])
+        self.assertEqual(self.passed_concepts, [sentinel])
+        self.assertIn("mapping_mode=approved approval_supplied", detail)
+        self.assertIn("concepts_from=local_mapping_registry", detail)
+        self.assertIn("approved_by=synthetic-reviewer", detail)
+
+    def _run_stages_with_refusal(self, message: str) -> list:
+        def refusing(engine, *, target_schema):  # noqa: ARG001
+            raise ValueError(message)
+
+        orchestrator.resolve_approved_visit_detail_concepts = refusing
+        orchestrator.run_visit_detail_postgres_etl = self._fake_detail_run
+        registry = dict(orchestrator.DEFAULT_STAGES)
+
+        def fake_stage(name):
+            def stage(engine, context):
+                return f"{name}=ran"
+
+            return stage
+
+        registry[orchestrator.PERSON_STAGE] = fake_stage(orchestrator.PERSON_STAGE)
+        registry[orchestrator.VISIT_OCCURRENCE_STAGE] = fake_stage(
+            orchestrator.VISIT_OCCURRENCE_STAGE
+        )
+        return list(
+            orchestrator.run_readiness_stages(
+                None, _context(mapping_mode="approved"), registry=registry
+            )
+        )
+
+    def test_unsigned_mapping_refuses_and_applies_no_concepts(self) -> None:
+        outcomes = self._run_stages_with_refusal(
+            "VISIT_DETAIL approved mapping mode is blocked: "
+            "visit_detail_concept_id:mapping_not_approved, "
+            "visit_detail_concept_id:reviewer_identity_missing; "
+            "pending mappings are never auto-approved"
+        )
+
+        self.assertEqual(
+            [outcome.status for outcome in outcomes], ["ok", "ok", "failed"]
+        )
+        self.assertEqual(self.detail_calls, 0)
+
+    def test_vocabulary_mismatch_refuses_through_the_real_resolver(self) -> None:
+        from datetime import date
+
+        from shared.vocabulary.models import Concept
+        from shared.visit_detail_mapping import load_visit_detail_mapping_config
+
+        def concept(concept_id, vocabulary_id, code, domain):
+            return Concept(
+                concept_id=concept_id,
+                concept_name="synthetic",
+                vocabulary_id=vocabulary_id,
+                concept_code=code,
+                domain_id=domain,
+                standard_concept="S",
+                valid_start_date=date(2000, 1, 1),
+                valid_end_date=date(2099, 12, 31),
+                invalid_reason=None,
+            )
+
+        class Lookup:
+            def __init__(self) -> None:
+                self.repository = self
+
+            def lookup_by_id(self, concept_id, vocabulary_id=None):
+                if concept_id == 9201:
+                    return concept(9201, "Visit", "SYN-9201", "Visit")
+                if concept_id == 32817:
+                    return concept(32817, "Type Concept", "OMOP4888224", "Type Concept")
+                return None
+
+            def get_vocabulary_version(self, vocabulary_id):
+                return "Visit 20990101" if vocabulary_id == "Visit" else "Type Concept 20260202"
+
+        real = self.original["resolver"]
+
+        def wired(engine, *, target_schema):  # noqa: ARG001
+            return real(
+                None,
+                config=load_visit_detail_mapping_config(),
+                concept_lookup=Lookup(),
+            )
+
+        orchestrator.resolve_approved_visit_detail_concepts = wired
+        registry = dict(orchestrator.DEFAULT_STAGES)
+
+        def fake_stage(name):
+            def stage(engine, context):
+                return f"{name}=ran"
+
+            return stage
+
+        registry[orchestrator.PERSON_STAGE] = fake_stage(orchestrator.PERSON_STAGE)
+        registry[orchestrator.VISIT_OCCURRENCE_STAGE] = fake_stage(
+            orchestrator.VISIT_OCCURRENCE_STAGE
+        )
+        outcomes = list(
+            orchestrator.run_readiness_stages(
+                None, _context(mapping_mode="approved"), registry=registry
+            )
+        )
+
+        self.assertEqual(
+            [outcome.status for outcome in outcomes], ["ok", "ok", "failed"]
+        )
+        self.assertEqual(self.detail_calls, 0)
+
+    def test_registry_scope_violation_refuses_through_the_real_resolver(self) -> None:
+        # A mapping widened beyond the signed pair (targets outside the approved concept set)
+        # must be refused by the shared resolver, so approved mode never sees the widened pair.
+        from shared.visit_detail_mapping import load_visit_detail_mapping_config
+
+        from datetime import date
+
+        from shared.vocabulary.models import Concept
+
+        class Lookup:
+            """Knows only the signed installed pair; the widened target resolves to nothing."""
+
+            def __init__(self) -> None:
+                self.repository = self
+
+            def lookup_by_id(self, concept_id, vocabulary_id=None):
+                if concept_id not in {9201, 32817}:
+                    return None
+                return Concept(
+                    concept_id=concept_id,
+                    concept_name="synthetic",
+                    vocabulary_id="Visit" if concept_id == 9201 else "Type Concept",
+                    concept_code=f"SYN-{concept_id}",
+                    domain_id="Visit" if concept_id == 9201 else "Type Concept",
+                    standard_concept="S",
+                    valid_start_date=date(2000, 1, 1),
+                    valid_end_date=date(2099, 12, 31),
+                    invalid_reason=None,
+                )
+
+            def get_vocabulary_version(self, vocabulary_id):
+                return {"Visit": "Visit 20211216", "Type Concept": "Type Concept 20260202"}.get(
+                    vocabulary_id
+                )
+
+        from shared.visit_detail_mapping import normalize_visit_detail_mapping_config
+
+        raw = json.loads(
+            (
+                Path(__file__).resolve().parents[1] / "mappings" / "visit_detail_mapping.json"
+            ).read_text(encoding="utf-8")
+        )
+        raw["mappings"][0]["target_concept_id"] = 999999
+        real = self.original["resolver"]
+
+        def wired(engine, *, target_schema):  # noqa: ARG001
+            return real(
+                None,
+                config=normalize_visit_detail_mapping_config(raw),
+                concept_lookup=Lookup(),
+            )
+
+        orchestrator.resolve_approved_visit_detail_concepts = wired
+        orchestrator.run_visit_detail_postgres_etl = self._fake_detail_run
+        registry = dict(orchestrator.DEFAULT_STAGES)
+
+        def fake_stage(name):
+            def stage(engine, context):
+                return f"{name}=ran"
+
+            return stage
+
+        registry[orchestrator.PERSON_STAGE] = fake_stage(orchestrator.PERSON_STAGE)
+        registry[orchestrator.VISIT_OCCURRENCE_STAGE] = fake_stage(
+            orchestrator.VISIT_OCCURRENCE_STAGE
+        )
+        outcomes = list(
+            orchestrator.run_readiness_stages(
+                None, _context(mapping_mode="approved"), registry=registry
+            )
+        )
+
+        self.assertEqual(
+            [outcome.status for outcome in outcomes], ["ok", "ok", "failed"]
+        )
+        self.assertEqual(self.detail_calls, 0)
+
+    def test_signed_registry_still_resolves_9201_and_32817_through_the_stage(self) -> None:
+        from datetime import date
+
+        from shared.vocabulary.models import Concept
+        from shared.visit_detail_mapping import load_visit_detail_mapping_config
+
+        def concept(concept_id, vocabulary_id, code, domain):
+            return Concept(
+                concept_id=concept_id,
+                concept_name="synthetic",
+                vocabulary_id=vocabulary_id,
+                concept_code=code,
+                domain_id=domain,
+                standard_concept="S",
+                valid_start_date=date(2000, 1, 1),
+                valid_end_date=date(2099, 12, 31),
+                invalid_reason=None,
+            )
+
+        class Lookup:
+            def __init__(self) -> None:
+                self.repository = self
+
+            def lookup_by_id(self, concept_id, vocabulary_id=None):
+                if concept_id == 9201:
+                    return concept(9201, "Visit", "SYN-9201", "Visit")
+                if concept_id == 32817:
+                    return concept(32817, "Type Concept", "OMOP4888224", "Type Concept")
+                return None
+
+            def get_vocabulary_version(self, vocabulary_id):
+                return {"Visit": "Visit 20211216", "Type Concept": "Type Concept 20260202"}.get(
+                    vocabulary_id
+                )
+
+        real = self.original["resolver"]
+
+        def wired(engine, *, target_schema):  # noqa: ARG001
+            return real(
+                None,
+                config=load_visit_detail_mapping_config(),
+                concept_lookup=Lookup(),
+            )
+
+        orchestrator.resolve_approved_visit_detail_concepts = wired
+        orchestrator.run_visit_detail_postgres_etl = self._fake_detail_run
+        detail = orchestrator._visit_detail_stage(None, _context(mapping_mode="approved"))
+
+        approvals = self.passed_concepts[0]
+        self.assertEqual(approvals.visit_detail_concept_id, 9201)
+        self.assertEqual(approvals.visit_detail_type_concept_id, 32817)
+        self.assertIn("mapping_mode=approved approval_supplied", detail)
+        self.assertIn("approved_by=Egor Porotikov", detail)
 
 
 class CommandGuardTests(unittest.TestCase):
@@ -371,12 +703,24 @@ class CommandGuardTests(unittest.TestCase):
             ["--care-site-rule", "ward"],
             ["--approved-detail-concept-id", "9203"],
             ["--execute"],
+            ["--mapping-mode", "hardcoded"],
+            ["--mapping-mode", "approved", "--approved-by", "someone"],
+            ["--mapping-mode", "approved", "--approved-detail-concept-id", "9201"],
         )
         for argv in cases:
             with self.subTest(argv=argv):
                 with self.assertRaises(SystemExit) as caught:
                     self._run(argv)
                 self.assertEqual(caught.exception.code, 2)
+
+    def test_mapping_mode_is_offered_without_write_flags(self) -> None:
+        parser = orchestrator.build_parser()
+        actions = {action.dest: action for action in parser._actions}
+        self.assertIn("mapping_mode", actions)
+        self.assertEqual(
+            set(actions["mapping_mode"].choices), {"shadow", "approved"}
+        )
+        self.assertEqual(actions["mapping_mode"].default, "shadow")
 
     @staticmethod
     def _run(argv: list[str]) -> int:

@@ -1338,8 +1338,66 @@ aggregiert in `data/output/condition_single_candidate.json`, Plan in
   VISIT_OCCURRENCE-Einzel-Load für einen abgeschlossenen Fall mit Diagnose einer bestätigten
   Version (eigene VISIT-Autorisierung, Parent-First), danach die Kandidatensuche erneut — ein
   Kandidat ist erst eine Zeile, die den vollen approved-Engine-Pfad (inkl. Titel-Gate) als
-  `load_ready` verlässt. Loader-Bau und Erst-Insert bleiben getrennte, namentlich zu erteilende
-  Entscheidungen (§14.2 Punkt 1); an der Freigabe ändert dieser Abschnitt nichts.
+   `load_ready` verlässt. Loader-Bau und Erst-Insert bleiben getrennte, namentlich zu erteilende
+   Entscheidungen (§14.2 Punkt 1); an der Freigabe ändert dieser Abschnitt nichts.
+
+### 14.6 Loader-Bau und read-only-Dry-run-Messung (23.12.2026, gemessen; Messprotokoll, keine Signatur)
+
+Auf ausdrückliche Anweisung des Auftraggebers vom 23.12.2026 (Auftrag „CONDITION_OCCURRENCE –
+FINALISIERUNG": Loader bauen, Dry-run prüfen, **Schreibfreigabe erfolgt separat**) wurden gebaut:
+
+* `load/condition_occurrence_load.py` (Spiegelbild von `load/visit_detail_load.py`, eine Zeile pro
+  Aufruf, Dry-run-Default `execute=False`, eine Transaktion, Referenz-Nachprüfung in der
+  Schreibtransaktion, vorhandene Ziel-ID = Konflikt ohne Update) und
+  `run_condition_occurrence_single_load.py` (`--classification-key` genau ein Schlüssel,
+  Schreiben nur mit `--execute` **und** `--authorize-single-condition-load`, kein `--row-limit`,
+  kein Bulk, Kandidat nur über den vollen approved Pfad: signierte Gate + Titel-Gate + Validator).
+* Die Guard-Tests auf Loader-Abwesenheit (`tests/test_condition_readiness.py`,
+  `tests/test_condition_rule_demonstration.py`) wurden auf die neue Realität umgeschrieben: der
+  Loader existiert, seine Fesseln (Dry-run-Default, Doppel-Flag, keine Bulk-Option, genau ein
+  INSERT, 16-Spalten-Vertrag) sind jetzt selbst geprüft. 26 neue synthetische Offline-Tests
+  (`tests/test_condition_single_load.py`, SQLite, ohne `.env`); Gesamtstand 677 Passed / 11
+  skipped. Kein echter Insert wurde ausgeführt.
+* **Nachmessung der installierten Zieltabelle (23.12.2026, read-only):** 16 Spalten unverändert;
+  jetzt zusätzlich Primary Key `xpk_condition_occurrence` über `condition_occurrence_id` und acht
+  FK auf `concept`/`person`/`provider`/`visit_detail`/`visit_occurrence` — die §12-Messung vom
+  22.12. („keine Fremdschlüssel") ist damit überholt; Zeilenzahl unverändert 0. Die
+  Loader-Guards bleiben trotzdem alle selbst durchgesetzt.
+* **Read-only-Einzel-Dry-run (23.12.2026, gegen echte Schemas, `SET TRANSACTION READ ONLY`):**
+  SQL-Präfilter auf dem geprüften Elternfall 6350 liefert exakt die zehn 2006-Paar-Schlüssel
+  (15132, 15133, 15134, 15135, 27985, 28028, 28029, 28030, 62510, 62511); der volle
+  approved-Pfad des neuen Runners über Schlüssel 15132 misst: 1 Treffer in `load_ready`,
+  Person-Gesamt `load_ready=10`, Gate `approved_by=Egor Porotikov`, `approved_at=2026-12-22`,
+  `dry_run=True`, `loaded_rows=0`, Ziel-Zahl nach dem Lauf unverändert
+  (`condition_occurrence` 0; Eltern-`visit_occurrence` weiterhin genau 1).
+  Laufzeit ≈ 126 s (Vokabular-Lesungen pro Code, wie in §13 dokumentiert).
+* **Offen bleibt die Erst-Insert-Autorisierung** — eine eigene namentliche Entscheidung; erst mit
+  ihr darf der Doppel-Flag-Pfad (`--execute --authorize-single-condition-load`) tatsächlich
+  schreiben. Bis dahin ist jede Ausführung dieses Runners ohne beide Flags ein Dry-run.
+
+### 14.7 Erst-Execute dokumentiert: erster erfolgreicher Einzel-Load (23.12.2026, Messprotokoll, keine Signatur)
+
+Der Auftraggeber hat am 23.12.2026 auf seine eigene, separierte namentliche Schreibautorisierung
+hin den ersten Execute ausgeführt (`loaded_rows=1`). Die folgende Nachmessung (read-only,
+aggregiert, ohne personenbezogene Kennungen) dokumentiert das Ergebnis; sie ist kein Siegel und
+erteilt keine weiteren Schreibrechte.
+
+* **Geladene Zeile (read-only verifiziert):** genau **1** Zeile in `dev_omop.condition_occurrence`;
+  `condition_concept_id = 439314` (Ziel eines der vier nach §17.6 paarweise bestätigten
+  2006-Mappings), `condition_type_concept_id = 32020`, `condition_status_concept_id` NULL (CD-D7),
+  `condition_start_date` und `condition_source_value` gesetzt; der volle approved Pfad war
+  durchlaufen (Gate gegen installiertes Vocabulary, Titel-Gate des Paars, Validator).
+* **Referenzen:** PERSON-Referenz gültig und gleich der Person des Elternbesuchs;
+  `visit_occurrence_id` = der geprüfte Elternbesuch (§14.5); Eltern-`visit_occurrence` weiterhin
+  genau 1 Zeile. CD-D8/CD-D9/CD-D10 sind damit an der echten Zielzeile bestätigt.
+* **Wiederholungs-Dry-run über denselben Schlüssel (unabhängig nachgemessen):**
+  `dry_run=True`, `existing_id_conflicts=1`, `loaded_rows=0`, Ziel unverändert 1 Zeile —
+  vorhandene ID bleibt Konflikt, nie Update; die Idempotenz-Guards wirken in der Produktion.
+* **Status damit:** **CONDITION_OCCURRENCE-Einzel-ETL erfolgreich und gemessen.**
+  Nicht erteilt und unverändert offen: Bulk-Freigabe (nirgends implementiert), Freigaben für die
+  übrigen neun `load_ready`-Paarzeilen (jede braucht eine eigene namentliche
+  Einzel-Autorisierung), Bestätigung von Version 23 über die vier Paare hinaus, Freigabe
+  sonstiger 2006-Codes oder sonstiger Katalogversionen, CD-D7-Status-Concept (bleibt NULL).
 
 ---
 
@@ -2268,3 +2326,111 @@ Titel-Gate bindet [21–42] ohne 23; die rechnerische Endabdeckung des §23.4 is
 (72,34 % des Gesamtprogramms auto-fähig).**
 
 ---
+
+## 24. CD-D13 - Deduplizierung (Entwurf 23.12.2026; **von Egor Porotikov am 23.12.2026 namentlich bestätigt - §24.8; implementiert, §24.5/§24.6**)
+
+**Status 23.12.2026 (Nachtrag): BESTÄTIGT. Egor Porotikov bestätigte am 23.12.2026 die Strategie B
+mit Grandfathering gemäß dem Regeltext 24.2 namentlich (§24.8). Die Entscheidung ist als
+`deduplication`-Block in `mappings/condition_occurrence_mapping.json` erfasst und wird ausschließlich
+von `shared/condition_deduplication.py` ausgeführt, die beide Runner nach dem Transform und vor der
+Validierung schalten. CD-D1..CD-D12, das Titel-Gate und CD-D10 bleiben unverändert; die
+Einzel-Datensatz-Autorisierung der Loader bleibt in Kraft. Die Signatur 24.8 ist die einzige
+Freigabe dieser Sektion.**
+
+### 24.1 Anlass und Messgrundlage (read-only, 23.12.2026)
+Der Einzel-Load-Pfad maß 10 load_ready-Klassifizierungen bei genau einer geladenen Zeile.
+Gruppierung nach `falldiagnosenid` (aggregiert, keine Patientenwerte):
+
+| falldiagnosenid | Code/Version/Ziel-Concept | Klassifizierungen | diagartid-Werte | hauptneben | feststdatum | Storno |
+|---|---|---|---|---|---|---|
+| 13342 | I80.1 [23] -> 439314 | 4 (15132 geladen, 15133, 28028, 28029) | 2, 4, 4, 5 | gemischt H/N | 3 Werte, Spread 2 Tage | keine |
+| 13343 | C54.8 [23] -> 198082 | 4 (15134, 15135, 27985, 28030) | 2, 4, 4, 5 | gemischt H/N | 3 Werte, Spread 2 Tage | keine |
+| 37086 | I89.8 [23] -> 435835 | 2 (62510, 62511) | 4, 5 | nur N | identisch | keine |
+
+Kein Gruppen-innanterchied bei Code, Katalogversion, Ziel-Concept oder Typ-Concept (32020);
+Elternbesuch und Person je Gruppe eindeutig. Fachlich handelt es sich um
+**Dokumentationsstufen derselben Diagnose** (`diagnoseart`: 2 = Aufnahmediagnose,
+4 = Fachabteilungs-Entlassdiagnose, 5 = Entlassdiagnose), nicht um verschiedene klinische
+Ereignisse. Zusatzbefund auf Personenebene: 1 von 29 Fall-Code-Paaren trägt zwei
+`falldiagnosenid`-Zeilen (Doppel-Dokumentation über Diagnosenzeilen hinweg; für Strategie C
+relevant, hier nicht behandelt).
+
+### 24.2 Vorgeschlagener Regeltext CD-D13 (Strategie B mit Grandfathering)
+1. Ziel: genau **eine** `condition_occurrence`-Zeile je `falldiagnosenid` (Diagnosezeile des Falls).
+2. Auswahl unter den Klassifizierungen der Gruppe, in dieser Reihenfolge:
+   a) nur aktive Klassifizierungen (Stornoausschluss wie CD-D1);
+   b) `diagartid = 5` (Entlassdiagnose), sonst c) `diagartid = 4` (FA-Entlassdiagnose),
+      sonst d) `diagartid = 2` (Aufnahmediagnose), sonst e) übrige `diagartid` (niedrigste Priorität);
+   f) bei Gleichstand spätestes `feststdatum` (ohne Datum zuletzt),
+   g) bei weiterem Gleichstand kleinste `falldiagartid`.
+3. **Grandfathering:** steht im Ziel bereits die `condition_occurrence_id` einer Klassifizierung
+   dieser Gruppe, gilt die Gruppe als abgeschlossen. Die geladene Zeile wird nicht verändert
+   (kein Update, kein Delete); für die Gruppe wird kein zweiter Insert vorbereitet.
+4. **Fail-closed bei widersprüchlicher Gruppe:** tragen aktive Klassifizierungen derselben Gruppe
+   unterschiedliche Codes, Katalogversionen oder Ziel-Concepts, unterbleibt jede Auswahl; alle
+   Klassifizierungen dieser Gruppe bleiben `pending_review`. Eine automatische klinische Auswahl
+   findet nicht statt (Nicht-Auswahl-Disziplin bleibt gewahrt: ausgewählt wird nur die
+   Dokumentationsstufe, niemals ein Concept gegen ein anderes).
+5. Die geladene Zeile 15132 (Gruppe 13342) bleibt unabhängig von der Auswahlpriorität kanonisch;
+   das Grandfathering steht über der Prioritätenkette.
+
+### 24.3 Messung der Auswirkung am echten Fall (read-only, 23.12.2026)
+Widerspruchsfreie Gruppen: 3 von 3. Grandfathering trifft Gruppe 13342 (geladene 15132).
+Kanonische Kandidaten nach 24.2: 15135 (C54.8) und 62511 (I89.8); Gruppe 13342: keine Auswahl
+(Grandfathering). Ergebnis statt 8 weiterer Einzel-Inserts: **2**. Die geladene Zeile 15132 wäre
+auch ohne Grandfathering nicht die Prioritätsauswahl (ihr `diagartid` ist 4; kanonisch wäre
+15133 mit `diagartid` 5) - das Grandfathering ist daher zwingender Teil der Regel, nicht optional.
+
+### 24.4 Auswirkung auf CD-D10 (ID-Regel)
+Die ID-Regel bleibt unverändert: `condition_occurrence_id` = normalisiertes `falldiagartid` der
+**ausgewählten** Klassifizierung. Kein neues ID-Schema, keine abgeleiteten Hashes.
+Konsequenzen: (a) Idempotenz wirkt künftig auf zwei Ebenen - ID-Konflikt wie heute PLUS
+Gruppen-Konflikt (Grandfathering); (b) Drift-Risiko: reichte das Quellsystem nachträglich eine
+höherprioritäre Klassifizierung ein, bleibt die einmal geladene Zeile kanonisch (Vorzug
+Bestandsschutz vor Neuordnung), die Gruppe wird nie zweizeilig; (c) ein Gruppen-Konflikt ist wie
+ein ID-Konflikt zu behandeln: niemals Update, niemals Überschreiben.
+
+### 24.5 Auswirkung auf Loader und Runner (gebaut am 23.12.2026 nach §24.8)
+Umgesetzt: Gruppenauswahl in `shared/condition_deduplication.py` (einzige Produktions-Heimat;
+Transform bleibt dedup-frei), executed vom Single-Load-Runner (vor der Validierung, Gruppen-
+existenzprüfung gegen das Ziel via READ-ONLY-Snapshot) und vom Chain-Runner (nur im Modus
+approved). Neue aggregierte DQ-Gründe: `grandfathered_group_already_loaded_cd_d13`,
+`superseded_by_cd_d13_group_selection`, `dedup_conflicting_group_no_selection_cd_d13`. Die
+Einzel-Load-Prüfung "genau eine load_ready-Zeile je Schlüssel" bleibt unverändert; eine
+grandfathered Gruppe liefert folglich 0 Zeilen und der Runner bricht mit CD-D13-Hinweis ab.
+Der Loader selbst blieb unangetastet: ein INSERT, dry-run-Default, Doppel-Flag,
+ID-Konflikt statt Update.
+
+### 24.6 Synthetischer Nachweis (23.12.2026, realisiert)
+`tests/test_condition_deduplication.py` enthält weiterhin die rein testseitige
+Referenzimplementierung (die nicht in Produktionsmodule wandern darf - wie
+`tests/condition_rule_examples.py`), dazu jetzt die Geprüft-den-Signaturzustand-Guards:
+signierter Registry-Block (Name, Datum, Kette, Grandfathering mandatory), Produktions-Heimat
+nur in shared-Modul + Runner, Transform und Loader bleiben dedup-frei, config-Validator
+verwirft unsignierte/abgedriftete Blöcke, sowie die Produktions-Semantik-Tests
+(Prioritätenkette, Grandfathering über die ganze Gruppe inkl. gestorbener Geschwister,
+Fail-closed, Validator-Routing je Zustand). Der Single-Load-Runner hat eigene CD-D13-Pfade in
+`tests/test_condition_single_load.py`; seine übrigen Loader-Tests laufen bewusst ohne den Block,
+um Loader und Dedup getrennt zu prüfen.
+
+### 24.7 Freigabe
+CD-D13 ist durch Egor Porotikov namentlich zu bestätigen (Text von 24.2, Scope:
+Deduplizierungsauswahl; keine Auswirkung auf Concepts, Versionen oder Titel-Gate).
+**Erfüllt am 23.12.2026 - §24.8.** Eine Aktivierung der Bulk-Verarbeitung ist damit nicht
+erteilt und bleibt unentschieden.
+
+### 24.8 Namentliche Bestätigung CD-D13 (23.12.2026)
+Egor Porotikov bestätigte am 23.12.2026 wörtlich: „Ich, Egor Porotikov, bestätige am 23.12.2026
+die fachliche Entscheidung CD-D13 gemäß Dossier §24.2." Freigegeben: Strategie B (eine
+OMOP-Zeile je `falldiagnosenid`), Auswahl nach 24.2 (nur aktive; diagartid 5 > 4 > 2; spätestes
+`feststdatum`; kleinste `falldiagartid`), Grandfathering verpflichtend - bereits vertretene
+Diagnosegruppen dürfen nicht erneut geladen werden und die vorhandene Zeile bleibt unverändert;
+bei widersprüchlichen Codes, Versionen oder Ziel-Concepts: `pending_review`, kein Insert.
+Nicht freigegeben: Bulk-Load, Änderungen an CD-D1..CD-D12, CD-D10, Titel-Gate oder
+Versionsbestätigungen. Erfassung: `mappings/condition_occurrence_mapping.json`
+(`deduplication`-Block, approved_by Egor Porotikov, approved_at 2026-12-23).
+Nachweis der Auswirkung nach der Implementierung, read-only am echten Fall (23.12.2026):
+10 bisher load_ready-Zeilen werden nach CD-D13 zu **2** Insert-Kandidaten (15135 C54.8->198082,
+62511 I89.8->435835); Gruppe 13342 grandfathered (4 Zeilen), widerspruchsfreie Gruppen 3/3,
+0 conflicting; die geladene Zeile 15132 bleibt die einzige Zielzeile (1 Zeile, unverändert).
+Regression nach der Umstellung: 706 passed / 11 skipped.

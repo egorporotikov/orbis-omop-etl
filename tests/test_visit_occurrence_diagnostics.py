@@ -93,6 +93,7 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
         self.assertEqual(
             metrics,
             {
+                "source_fall_records": 5,
                 "included_visits": 1,
                 "excluded_visits": 1,
                 "invalid_visits": 1,
@@ -102,6 +103,8 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
                 "missing_end_dates": 2,
                 "unsupported_falltyp_values": 1,
                 "missing_classification_statuses": 2,
+                "missing_person_identifiers": 0,
+                "invalid_person_identifiers": 0,
                 "care_site_from_first_station": 1,
                 "care_site_negative_station_placeholder_cases": 1,
                 "care_site_station_absent_in_target_cases": 1,
@@ -140,6 +143,80 @@ class VisitOccurrenceDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("synthetic-fall-", output)
         self.assertNotIn("synthetic-person-", output)
         self.assertNotIn("2024-01-", output)
+
+    def test_person_reference_issues_are_counted_in_aggregate(self) -> None:
+        records = self._quality_records()
+        records.loc[0, "quality_issues"] = "missing person identifier"
+        records.loc[1, "quality_issues"] = "persnr must be an integer"
+        records.loc[2, "quality_issues"] = (
+            "person_id is outside the signed 32-bit integer range"
+        )
+
+        metrics, _ = summarize_visit_occurrence_quality(records)
+
+        self.assertEqual(metrics["missing_person_identifiers"], 1)
+        self.assertEqual(metrics["invalid_person_identifiers"], 2)
+
+    def test_visits_add_mapping_coverage_counts(self) -> None:
+        visits = pd.DataFrame(
+            {
+                "visit_concept_id": [1, 2, None],
+                "visit_type_concept_id": [1, 2, None],
+            }
+        )
+
+        metrics, _ = summarize_visit_occurrence_quality(
+            self._quality_records(), visits=visits
+        )
+
+        self.assertEqual(metrics["visits_with_visit_concept"], 2)
+        self.assertEqual(metrics["visits_without_visit_concept"], 1)
+        self.assertEqual(metrics["visits_with_type_concept"], 2)
+
+    def test_visits_frame_without_concept_column_is_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "visit_concept_id"):
+            summarize_visit_occurrence_quality(
+                self._quality_records(), visits=pd.DataFrame({"visit_occurrence_id": [1]})
+            )
+
+    def test_mapping_status_line_is_aggregate_and_pii_free(self) -> None:
+        logger = logging.getLogger("test.visit_occurrence_mapping_status")
+
+        with self.assertLogs(logger, level="INFO") as captured:
+            log_visit_occurrence_quality_diagnostics(
+                self._quality_records(),
+                logger,
+                visits=pd.DataFrame(
+                    {"visit_concept_id": [1], "visit_type_concept_id": [1]}
+                ),
+                mapping_status={
+                    "mapping_mode": "approved",
+                    "concepts_from": "local_mapping_registry",
+                    "approved_by": "synthetic-reviewer",
+                    "care_site_rule": "CS-D9",
+                },
+            )
+
+        output = "\n".join(captured.output)
+        self.assertIn(
+            "VISIT_OCCURRENCE DQ mapping mapping_mode=approved "
+            "concepts_from=local_mapping_registry approved_by=synthetic-reviewer "
+            "care_site_rule=CS-D9",
+            output,
+        )
+        self.assertIn("visits_with_visit_concept=1", output)
+        self.assertNotIn("synthetic-fall-", output)
+        self.assertNotIn("synthetic-person-", output)
+
+    def test_non_scalar_mapping_status_is_refused(self) -> None:
+        logger = logging.getLogger("test.visit_occurrence_mapping_status_guard")
+
+        with self.assertRaisesRegex(ValueError, "must stay aggregate scalar"):
+            log_visit_occurrence_quality_diagnostics(
+                self._quality_records(),
+                logger,
+                mapping_status={"visits": [{"fallid": "nope"}]},
+            )
 
     def test_empty_quality_records_produce_zero_metrics_and_no_groups(self) -> None:
         empty = pd.DataFrame(

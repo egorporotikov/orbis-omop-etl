@@ -500,7 +500,25 @@ def main() -> int:
                     rules=rules,
                     target_schema=settings.target_schema,
                 )
-                log_visit_occurrence_quality_diagnostics(quality_report, LOGGER)
+                log_visit_occurrence_quality_diagnostics(
+                    quality_report,
+                    LOGGER,
+                    visits=visits,
+                    mapping_status={
+                        "mapping_mode": mapping_mode,
+                        "concepts_applied": rules is not None,
+                        "concepts_from": (
+                            "local_mapping_registry" if rules is not None else "none"
+                        ),
+                        "approved_by": getattr(rules, "approved_by", None),
+                        "approved_at": (
+                            rules.approved_at.isoformat()
+                            if rules is not None
+                            else None
+                        ),
+                        "care_site_rule": _rule_id(care_site_resolution),
+                    },
+                )
                 LOGGER.info(
                     "VISIT_OCCURRENCE case care_site states (rule=%s, attendances_read=%d, "
                     "verified_units=%d): %s",

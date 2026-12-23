@@ -1,11 +1,13 @@
 # CONDITION_OCCURRENCE single-load plan (prepared 2026-12-22)
 
-**Status: design only.** No CONDITION loader exists and none is created by this document;
-`tests/test_condition_readiness.py` keeps asserting that `load/condition_occurrence_load.py` is
-absent, and that guard may only be retired by an explicit, named load authorization recorded in
-`docs/condition_concept_approval_record.md` (the rule approval of 2026-12-22 and the Stage A
-version confirmation §10.1 are explicitly *not* load authorizations - dossier §14.2 item 1).
-Mapping approvals are untouched by this plan.
+**Status 2026-12-23: built per the owner's explicit single-load instruction, first INSERT still
+unauthorized.** `load/condition_occurrence_load.py` and `run_condition_occurrence_single_load.py`
+now exist exactly in the shape section 4 designs; the loader-absence guard was retired by that
+named build instruction (not by the rule approval) and now asserts the loader's guards instead.
+Measured dry-run evidence and the 2026-12-23 re-measurement of the installed target table (now a
+primary key and eight foreign keys - superseding the 2026-12-22 "zero foreign keys" note of dossier
+§12) are recorded in dossier §14.6. A real write still needs its own named authorization; the
+first insert has not been executed. Mapping approvals are untouched by this plan and by the build.
 
 ## 1. Measured candidate state (read-only, 2026-12-22, `SET TRANSACTION READ ONLY`)
 

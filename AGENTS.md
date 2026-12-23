@@ -1,9 +1,10 @@
 # AGENTS.md
 
 Python ETL: ORBIS KIS (PostgreSQL schema `orbis`) -> OMOP CDM v5.4 (schema `dev_omop`).
-Three per-table pipelines (PERSON, VISIT_OCCURRENCE, VISIT_DETAIL prototype) + CARE_SITE as an
-installed identity mapping + a shared vocabulary/mapping engine in `shared/vocabulary/`.
-CONDITION_OCCURRENCE is analysis-only (see below).
+Four pipelines with guarded single-record write paths (PERSON, VISIT_OCCURRENCE, VISIT_DETAIL
+prototype, CONDITION_OCCURRENCE) + CARE_SITE as an installed identity mapping (must stay loader-
+free) + a shared vocabulary/mapping engine in `shared/vocabulary/`. DEATH is plan-only
+(`docs/roadmap_6_tables.md`).
 
 No package metadata (no pyproject/setup.py). Run everything from the repo root; imports are
 top-level (`config`, `shared`, `extract`, `transform`, `validation`, `load`, `reporting`, `metadata`).
@@ -14,8 +15,8 @@ PowerShell, repo `.venv` (Python 3.14). Continuation is a backtick, not `&&`.
 
 ```powershell
 python -m pip install -r requirements-dev.txt        # requirements-dev.txt pulls in requirements.txt
-python -m pytest tests                               # 638 passed, 11 skipped (as of 22.12.2026)
-python -m unittest discover -s tests                 # 638 OK, no skips shown (the 11 pytest-style postgres tests are invisible to unittest discovery)
+python -m pytest tests                               # 716 passed, 11 skipped (as of 23.12.2026)
+python -m unittest discover -s tests                 # Ran 716, OK (never sees the 11 postgres_integration tests, which pytest skips)
 python -m pytest tests\test_visit_detail_pipeline.py -v
 python -m unittest tests.test_visit_detail_pipeline -v
 python -m pytest tests -k dagger -v                  # one test by keyword
@@ -25,8 +26,10 @@ Read-only checks against the real schemas (every one of these connects):
 
 ```powershell
 python run_all_postgres_etl.py --row-limit 5                    # 3 pipelines, one engine, cannot write
+python run_all_postgres_etl.py --row-limit 5 --mapping-mode approved   # VISIT_DETAIL resolves 9201/32817 from the signed registry; still cannot write
 python run_single_patient_end_to_end.py --candidate-scan-limit 5 `
   --care-site-rule station_then_department                      # one record through the whole chain
+python run_single_patient_omop_load.py --person-id 478695       # 5-table single-patient dry-run; no --execute exists, cannot write
 python run_visit_occurrence_postgres_etl.py --mapping-shadow --row-limit 50
 python run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 5
 python run_vocabulary_validation.py                             # --schema optional
@@ -37,6 +40,7 @@ python run_condition_occurrence_readiness.py --scope sample --person-limit 15
 python run_condition_occurrence_chain.py --person-limit 5            # shadow default, cannot write
 python run_condition_occurrence_chain.py --person-limit 5 --mapping-mode approved
 python run_condition_occurrence_chain.py --person-limit 100 --structural-only
+python run_condition_occurrence_single_load.py --classification-key 15135   # dry-run default, cannot write (key 15132 is already loaded: a repeat dry-run measures existing_id_conflicts=1)
 python run_condition_icd_version_comparison.py                        # read-only, aggregates only, cannot write
 python run_condition_icd_version_comparison.py --versions 39,40,41,42 --report-csv data/output\icd_version_comparison.csv
 python run_cross_table_validation.py --row-limit 50               # PERSON<->VISIT refs + OMOP vocabulary
@@ -47,7 +51,8 @@ python run_cross_table_validation.py --row-limit 50               # PERSON<->VIS
   dozens of collection errors. Same reason: always run from the repo root.
 - Bare `python -m pytest` (no path) additionally collects root `test_orbis.py`, which is not a test:
   it calls `load_settings()` and runs `COUNT(*)` scans on real ORBIS tables at import time.
-- No linter, formatter, typechecker, CI, or git hooks exist. Do not add or run any.
+- No linter, formatter, typechecker, CI, git hooks, or opencode/cursor config files exist. Do not
+  add or run any.
 
 ## Database safety (read before touching any runner)
 
@@ -59,8 +64,10 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
 
 - **Aggregate runs never write.** In every postgres runner the INSERT is reachable only from the
   single-record branch. Writes need `--execute` AND `--authorize-single-patient-load` /
-  `--authorize-single-visit-load` / `--authorize-single-visit-detail-load`, exactly one explicit
-  `--person-id` / `--visit-id` / `--visit-detail-id`, and `--row-limit 1`. PERSON additionally needs
+  `--authorize-single-visit-load` / `--authorize-single-visit-detail-load` /
+  `--authorize-single-condition-load`, exactly one explicit
+  `--person-id` / `--visit-id` / `--visit-detail-id` (`--classification-key` for CONDITION, whose
+  single-load runner has no `--row-limit` at all), and `--row-limit 1` where that flag exists. PERSON additionally needs
   `--selection-mode missing-in-omop`; VISIT refuses `--selection-mode all` with `--visit-id`. The
   single-record path hard-codes `row_limit=1` and aborts unless exactly one valid, non-rejected source
   row remains. Review the aggregate dry-run first. Never relax these guards.
@@ -72,8 +79,13 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
 - New runner code creates its engine via `shared/db_engine.database_engine(settings)` (context
   manager, always disposes) instead of `create_database_engine`. One engine = one pool, not one
   transaction; loaders keep their own transaction.
-- New read paths use `extract/postgres_utils.read_only_connection` (`SET TRANSACTION READ ONLY`) plus
-  `fetch_dataframe` with `--row-limit` (`DEFAULT_POSTGRES_ROW_LIMIT = 50`).
+- New read paths use `extract/postgres_utils.read_only_connection` (`SET TRANSACTION READ ONLY`
+  plus the connection-local planner hint `SET LOCAL cursor_tuple_fraction = 1.0` — bounded
+  results are always fully fetched, so the default server-cursor plan is ~10x slower) plus
+  `fetch_dataframe` with `--row-limit` (`DEFAULT_POSTGRES_ROW_LIMIT = 50`). Reflection is
+  cached per `VocabularyRepository` — never add per-call `autoload_with` reflection back.
+- The source datalake has no index on `orbis.fall.persnr` or `orbis.fall_diag_arten.fall_diagnosenid`
+  (multi-million-row scans). Adding DDL is out of scope — DBA recommendation only.
 - Aggregate-only output is policy: no patient identifiers, source codes or row values in logs,
   quality reports, commits or docs. CSV quality reports carry a `dq_report_section` column
   (`summary` / `record`) — filter on it instead of printing record rows.
@@ -103,12 +115,14 @@ absent on a fresh clone; tests do not depend on them.
   only **reports** what it can resolve. The concepts a loader may write come from the approval gate
   (`validation/visit_detail_validation.ApprovedVisitDetailConcepts`, `shared/visit_occurrence_mapping
   .resolve_approved_visit_concept_rules`, `shared/condition_occurrence_mapping
-  .resolve_approved_condition_concepts` — which raises while the CD dossier is unsigned —, the
-  transformer's own approved mappings). Never wire the resolver into a transformation.
+  .resolve_approved_condition_concepts` — which verifies the signed registry against the installed
+  vocabulary on every approved run and fail-closes on drift —, the transformer's own approved
+  mappings). Never wire the resolver into a transformation.
 - Only a named reviewer who signs the relevant dossier may set `approval_status` / `reviewed_by` /
   ISO `reviewed_at` / `decided_by` / `decided_at`. An agent must never write or widen a reviewer
   identity, a review date, a decision or a signature — in `mappings/*.json` or in any
-  `docs/*_approval_record.md`. A pending mapping is never auto-approved; a decision record is
+  `docs/*_approval_record.md`. An agent may add measured evidence to a dossier but never a
+  signature, reviewer or date. A pending mapping is never auto-approved; a decision record is
   scope-bound (`decision_scope` + `scope_limitation`) and grants nothing else.
 - `mappings/*.json` entries need `approval_status`, `provenance` and (for approved) reviewer fields;
   `LocalMappingRegistry` enforces this and flags ambiguity. Config validators refuse bad states at load
@@ -163,15 +177,28 @@ absent on a fresh clone; tests do not depend on them.
   parse day-first (`31.12.1980`); never impute a missing birth or discharge date.
 - `--care-site-rule` (`none` / `station` / `department` / `station_then_department`, default
   `station_then_department` = decision CS-D2) exists in `run_visit_detail_postgres_etl.py`,
-  `run_all_postgres_etl.py` and `run_single_patient_end_to_end.py`. `CARE_SITE_RULE_DEFAULT` in
-  `transform/visit_detail_transform.py` must equal the config default (both sides refuse a mismatch).
+  `run_all_postgres_etl.py`, `run_single_patient_omop_load.py` and `run_single_patient_end_to_end.py`.
+  `CARE_SITE_RULE_DEFAULT` in
+   `transform/visit_detail_transform.py` must equal the config default (both sides refuse a mismatch).
   VISIT_OCCURRENCE resolves its case unit separately via `shared/visit_care_site_resolution.py` +
   `transform/visit_occurrence_care_site.py` and `transform_visit_occurrence(...,
-  care_site_assignments=...)`; without assignments every visit keeps `_care_site_state =
-  case_units_not_extracted` and a null `care_site_id`.
+   care_site_assignments=...)`; without assignments every visit keeps `_care_site_state =
+   case_units_not_extracted` and a null `care_site_id`.
+- `run_single_patient_omop_load.py` (Option B, 23.12.2026) is the FIVE-TABLE single-patient
+  dry-run: one `--person-id`, parent-first PERSON -> VISIT_OCCURRENCE -> VISIT_DETAIL ->
+  CONDITION_OCCURRENCE with CARE_SITE reference-only; every candidate lands in exactly one of
+  `already_in_target / load_ready / pending / excluded / invalid`; a missing parent is `pending`,
+  never "stored"; reuse of the shared pipelines is mandatory (no second mapping engine, no
+  loader import, no `--execute`). The future write mode exists only as
+  `docs/single_patient_omop_load_write_plan.md` (per-patient transaction + named authorization).
 - `--mapping-mode` defaults differ per runner and are load-bearing:
   `run_visit_occurrence_postgres_etl.py` -> **approved** (`resolve_visit_mapping_mode(None)`),
-  `run_visit_detail_postgres_etl.py` and `run_single_patient_end_to_end.py` -> **shadow**.
+  `run_visit_detail_postgres_etl.py`, `run_all_postgres_etl.py` and `run_single_patient_end_to_end.py`
+  -> **shadow**. In the orchestrator, `--mapping-mode approved` resolves the VISIT_DETAIL pair
+  through the shared `resolve_approved_visit_detail_concepts` (signed registry + installed
+  vocabulary; the five manual `--approved-*` flags stay the separate CLI path and are rejected
+  together with approved mode); a refusal fails only the visit_detail stage, applies no concepts,
+  and logs the blockers.
   `--mapping-shadow` is always aggregate-only and is rejected together with `--execute`, a record id,
   or `--mapping-mode approved`. The VISIT_DETAIL write path needs the approved concept pair either from
   all five `--approved-*` flags or from `--mapping-mode approved`; without one of them
@@ -196,14 +223,14 @@ absent on a fresh clone; tests do not depend on them.
 record; keep "verified" separate from "pending review". `docs/roadmap_6_tables.md` is the plan for
 the six target tables (PERSON, both VISITs, CARE_SITE, DEATH, CONDITION_OCCURRENCE) — planning, not
 verified evidence; its row counts date to 18.12.2026. Standalone numbers in `README.md` go stale —
-trust command output over any doc. An agent may add measured evidence to a dossier but never a
-signature, reviewer or date.
+trust command output over any doc.
 
 - **PERSON** — implemented, one real record loaded and verified. `sex` catalog binding stays pending.
 - **VISIT_OCCURRENCE** — technically complete for the approved scope (completed cases `falltyp = 2`
   classified through catalog 85656 lid 11 -> 9201 and lid 1 -> 9202, type concept 32817, all from the
-  registry; other lids stay unclassified and are never loaded). Dossier:
-  `docs/visit_occurrence_concept_approval_record.md`.
+  registry; other lids stay unclassified and are never loaded). Aggregate runs log unified
+  `VISIT_OCCURRENCE DQ mapping/metric/group` lines (`reporting/visit_occurrence_report.py` — the only
+  place to extend DQ metrics there). Dossier: `docs/visit_occurrence_concept_approval_record.md`.
 - **VISIT_DETAIL** — prototype, concept pair 9201/32817 approved as decision A of
   `docs/visit_detail_concept_approval_record.md`, scope-bound to `movementtype = 157114 AND
   staytypeid = 11`; never broaden that scope or narrow the concept from a ward name.
@@ -218,142 +245,55 @@ signature, reviewer or date.
   `terminology_activatable` false even though CS-D1 … CS-D9 are recorded. All nine decisions and the
   CS-D8 `NULL -> 0` update (never runnable from this repo) are in
   `docs/care_site_mapping_approval_record.md`.
-- **CONDITION_OCCURRENCE** — **approved by Egor Porotikov on 2026-12-22** (dossier §6/§10/§14):
-  all twelve CD rules confirmed with their recorded limitations, type concept **32020** released
-  for case-level EHR diagnoses. The gate in `mappings/condition_occurrence_mapping.json` is
-  `approved` — BUT: `version_compatibility` confirms **catalog versions `[21, 22, 24–43]`**
-  (Stage A: 39–42 per §10.1; Stufe B: 32–38 per §18.6 — Variante 2; id 31 = 2014 per §20.4 —
-  Option A; Phase B: 27–30 per §22.3; Phase C: 21, 22, 24–26 per §23.3 — all confirmed by name by
-   Egor Porotikov on 2026-12-22, ONLY together with the mandatory title gate; only ids 10, 20 and
-   23 stay per-version pending — CD-D6 — id 23 = 2006 stays version-pending and is released only
-   per-pair through the signed §17.6 (four code pairs, see the version-23 bullet below)),
-  `dagger_strip_activation` stays
-  `off_by_default` (CD-D12's own text; activation is a separate explicit step), CD-D7 status
-  concept stays NULL, and ambiguous codes stay concept 0 + `pending_review` (CD-D5, never pick a
-  target). On the Stage A versions a concept is applied **only** when the code's title is
-  unchanged against reference catalog 43 AND a unique standard target exists
-  (`version_compatibility.title_gate`, mode `unchanged_vs_reference_catalog`, `mandatory: true` —
-  never switchable off: loader, adapter blockers and `ApprovedConditionRules.from_config` all
-  reject a historical confirmation without it; title state is measured by
-  `extract_condition_code_title_states`, held rows carry `held_by_title_gate_cd_d6a` +
-  `code_changed_or_removed_vs_reference_cd_d6a`, unmeasured pairs fail closed; version 43 itself is
-  never gated). **The rule approval is NOT a load authorization: there is still no loader and no INSERT
-  path, and both must stay absent (tests assert it).** `shared/condition_occurrence_mapping.py`
-  (adapter: `resolve_approved_condition_concepts` verifies the signed registry against the
-  installed vocabulary on every approved run and rejects 32817 outright; the concept class is read
-  from the installed `concept` table because the shared `Concept` model has no such field),
-  `transform/condition_occurrence_transform.py` (shipped default `rules=None` still applies no
-  concept) and `validation/condition_occurrence_validation.py` are driven read-only by
-  `run_condition_occurrence_chain.py` (`--mapping-mode shadow|approved`, default **shadow**;
-  `--person-limit` default 5 / max 100; 200-code ceiling; no `--execute`, no authorization, no
-  record id). Chain:
-  `diagnosen` (`diagnr` + `diagtypid`, where `diagtypid` is catalog **and** ICD-10-GM version, so a
-  code is never meaningful without it) -> `fall_diagnosen` (has **no date column**) ->
-  `fall_diag_arten` (carries `feststdatum`, `hauptneben`, `diagartid`, `stornoartid`). Read-only tooling:
-  `run_condition_occurrence_readiness.py` (no `--execute`, no authorization, no record id) with
-  `extract/condition_occurrence_postgres_extract.py`, `shared/condition_mapping_analysis.py`,
-  `reporting/condition_report.py`. Hard limits an agent must not raise: the sample scope is capped at
-  **100 persons** (`MAX_PERSON_LIMIT` / `validate_person_limit`, never clamped) and per-code
-  resolution at `--max-resolved-codes` (default 200), checked **before** the first vocabulary read —
-  one vocabulary read against `dev_omop` costs 0.6–1.3 s (≈ 3 s per resolved code). Use
-  `--scope population` for class-level numbers instead of lifting the caps.
-   `docs/condition_concept_approval_record.md` §8 states the twelve rule texts, §9 the
-   test-only rule demonstration, §10 carries the signed single confirmations (Egor Porotikov,
-   2026-12-22), §14 the approval overview (scope + limitations) and §15 the read-only ICD-10-GM
-   version comparison 2004–2025 vs 2026 (measured 22.12.2026; recommendation tiers A = 2022–2025,
-   B = 2014–2021, C = 2004–2012 — a recommendation is never a confirmation: only Egor Porotikov by
-   name can confirm a historical version; he has since confirmed all tiers by name on 2026-12-22:
-   tier A ids 39–42 (§10.1), tier B ids 32–38 (§18.6) plus id 31 (§20.4), tier C ids 27–30 (§22.3)
-   and 21/22/24–26 (§23.3)). The comparison tooling (`run_condition_icd_version_comparison.py`,
-   `extract/condition_icd_version_extract.py`, `reporting/icd_version_report.py`) never reads or
-   writes the signed mapping file and never releases a version (guard tests); its basis is the
-   ORBIS per-version catalog imports (the official yearly system with titles, 15,127–16,905 codes)
-   measured against the installed `ICD10GM 2026`. An agent may add measured
-   evidence to §12/§13/§14/§15 but must never widen §6/§10 beyond the recorded confirmation.
-   §16 was the Stage A release proposal for versions 39–42; Egor Porotikov **confirmed it by name
-   on 2026-12-22** ("bestätige … die begrenzte CD-D6-Freigabe gemäß §16.1", recorded as §10.1) and
-    the §16.5 checklist is executed — auto-assignment now requires title-unchanged vs catalog 43 AND
-    a unique standard target, nothing beyond that is released and an agent must not extend the
-    confirmation (a changed, removed or unmeasured title never auto-maps). The prepared second basis
-    `extract/bfarm_icd_reference.py` (BfArM XML parser, aggregates only) has never seen an original
-    file and stays `verified_against_original_file: false` until the real XML is delivered — but the
-    official originals ARE downloadable: BfArM archive pages use a dlConfirm form whose hidden
-    fields (nn/resourceId/input_/publicationID) must be POSTed to
-    `SiteGlobals/Forms/Downloadbestaetigung/Downloadbestaetigung_Formular.html` (this accepts the
-    download conditions); 2006 ships as systematics TXT, 2025/2026 as ClaML XML
-    (`icd10gm2026syst_claml_20250912.xml`), predecessors under
-    `…/klassifikationen/icd-10-gm/vorgaenger-bis-2020/`.
-  `tests/condition_rule_examples.py` must not move into `transform/`.
-  Never treat a `mapped_unique_standard_target` count as an approval. Dossier §12 (22.12.2026
-  re-measurement): installed `condition_occurrence` has five NOT NULL columns (incl.
-  `condition_type_concept_id` and `condition_start_date`) and **zero foreign keys** — CD-D9 has no
-  "stay NULL" escape and CD-D8/CD-D10 are loader-enforced only; Condition-Type concept candidates
-  live in vocabulary `Condition Type` (114 concepts, no version string), **not** in `Type Concept`
-   (the 81-concept vocabulary that holds VISIT's 32817 "EHR"). Dossier §13 records the Phase 3
-   machinery, §14.4 the approved-mode measurements: the smallest-ids samples carry no version-43
-   rows (0 applied concepts), one version-43 person produced 22 genuinely applied concepts that all
-   stay `pending` on CD-D8 (no parent visit in target); the 100-person sample stays structural-only
-   because ≈1,143 distinct codes exceed the 200-code cap.
- - Single-load preparation (dossier §14.5, `docs/condition_single_load_plan.md`, read-only
-   22.12.2026): **no candidate exists yet** — the only target parent visit (id 6350, person 478695,
-   chain verified) carries exclusively catalog version 23, which stays unconfirmed; persons with
-   confirmed versions have no target parent visit. (Updated same day: after the four signed §17.6
-   pair confirmations, 10 version-23 pair rows on parent visit 6350 measure `load_ready` through
-   the full approved engine path — read-only; no row has been written.) A candidate for a
-   confirmed-version diagnosis becomes real only after the next authorized VISIT_OCCURRENCE single
-   load of a matching case (parent-first).
-    The loader stays unbuilt (design in the plan, mirror of `load/visit_detail_load.py` with
-    `--classification-key` + `--execute` + `--authorize-single-condition-load`, `row_limit=1`);
-    building it and its first insert each need a separate named authorization, and only that
-    decision may retire the loader-absence guard test.
-  - Historical version 23 close-out (dossier §17, **four pairs RELEASED by named per-pair
-    confirmations of 22.12.2026 — version 23 otherwise NOT released**): `diagtypid 23 =
-    ICD-10-GM 2006`; the one parent case carries 6 distinct
-    `(diagnr, diagtypid)` pairs — 4 grade A (title unchanged vs 43 + unique standard Condition
-    target, re-measured 22.12.2026 with identical 2006-vs-2026 titles/attributes in
-    `orbis.diagnosen`; the official BfArM originals were retrieved 22.12.2026 — ICD-10-GM 2006
-    systematics TXT ("Stand: 01.10.2005 mit Aktualisierung vom 24.10.2005") vs ICD-10-GM 2026
-    ClaML 20250912 — and all inclusion/exclusion/coding notes are content-unchanged for the four
-    A pairs, dossier §17.8 recommends "fachlich kompatibel" per pair — an agent measurement,
-    never a release), 0 B, 2 C
-    (`maps_to_relationship_missing`, never loadable). Version 23 is NOT confirmed
-    (`confirmed_catalog_version_ids` = `[21, 22, 24–43]`, 23 stays pending). The §17.5
-    `historical_code_confirmations` mechanism is BUILT per Egor Porotikov's 22.12.2026
-    instruction: contract-validated block in the mapping file, resolver state
-    `catalog_version_pair_confirmed_by_code` (drift -> fail-closed), transformer binds the title
-    gate to a confirmed pair, guard tests in `tests/test_condition_code_confirmations.py`. The
-    four entries CD-23-A1…A4 (targets 4247238/198082/439314/435835) are **approved and active** —
-    confirmed pair by pair by name by Egor Porotikov on 2026-12-22 (dossier §17.6, basis §17.8),
-    scope exactly these four (code, version 23) pairs; every other 2006 code stays concept 0 +
-    `pending_review` and the §17.6 blocks are pair-scoped (a signed pair releases every row of
-    that pair, not one case). An agent
-    must never add or edit an entry, sign or flip an approval, or map any further A code without a
-    new named confirmation; what-if measurements only via temp-file synthetic signers.
- - Date guard and Stufe B (decided by Egor Porotikov 22.12.2026, "A + B", Option C deferred):
-   **implemented** — `diagtypid` stays authoritative, `feststdatum` only proves plausibility:
-   determined date before the row's own catalog year or > 3 years after it sets
-   `_catalog_date_state` and the validator keeps such rows `pending_review`
-   (`diagnosed_date_outside_catalog_horizon_plausibility_guard`); concept/version are never
-   rewritten and the guard is unevaluated without a loaded dictionary. Years come from
-   `orbis.diagnosetyp` via `catalog_version_years_from_dictionary()` (code301, name fallback); the
-    chain runner loads them read-only each run. Dossier **§18 was signed on 2026-12-22 by Egor
-    Porotikov for ids 32–38 only (§18.6, §18.7 Variante 2)** — auto-eligible 75.5 % row-weighted,
-    title gate now binds [31–42]; ids 21–30 pending at that point (27–30 and 21/22/24–26 were
-    confirmed later the same day, see below) — **§21 is the program-wide coverage
-    report (2004–2026, 74,73 % auto row-weighted), §22 the Phase B proposal (2010–2013,
-    ids 27–30) and §23 the Phase C proposal (2004–2009, ids 21–26; id 23 stays the §17
-    special case, its four A-pairs never auto-released by a version confirmation)** — both fully
-    measured (disjoint classes + per-version title severity; review files
-    `condition_phase_{b,c}_title_review.csv`, `condition_phase_bc_substantial*.csv`,
-    `condition_2004_used_rows.csv`) and both tier_c per the comparison tool (catalog title-change
-     share 5.6–15.4 %). Both sections carry per-version severity digests, measurement-based
-     release recommendations and **signed per-id blocks: §22.3/§23.3 were confirmed by Egor
-     Porotikov on 2026-12-22 for 27–30 and 21/22/24–26 (id 23 deliberately excluded, §17.6 was
-     unsigned at that point — the four pair confirmations followed the same day);
-     `confirmed_catalog_version_ids` = `[21, 22, 24–43]`, gate binds [21–42] except 23.**
-    Open version ids now: 10, 20 (outside the 2004–2026 program) and 23 (§17 path only), and
-   **§19's per-year crosswalk option stays deferred** (activated by neither
-   decision: no vocabulary is installed and 2006/§17 stays separate). The mandatory 2014 title
-   sample is **technically executed** (361 changed pairs in the gitignored
-   `data/output/condition_stufe_b_2014_title_review.csv`) — its **semantic** verdict belongs to
-   the named confirmer; never treat the similarity classes as clinical clearance.
+- **CONDITION_OCCURRENCE** — rules **approved by Egor Porotikov on 2026-12-22** (all twelve CD rules,
+  type concept **32020**, vocabulary `Condition Type` — not `Type Concept`); the gate in
+  `mappings/condition_occurrence_mapping.json` is `approved`, with hard limitations an agent must keep:
+  - `version_compatibility` confirms catalog versions **[21, 22, 24–43]** only; ids 10, 20 and **23**
+    stay pending. Version 23 (ICD-10-GM 2006) is released only per-pair through the signed §17.6
+    entries CD-23-A1…A4 (targets 4247238/198082/439314/435835, resolver state
+    `catalog_version_pair_confirmed_by_code`); never add/edit a `historical_code_confirmations`
+    entry or map any further 2006 code without a new named confirmation.
+  - The **title gate is mandatory and never switchable off**: a historical version applies a concept
+    only when the code title is unchanged vs reference catalog 43 AND a unique standard target
+    exists; unmeasured pairs fail closed; version 43 itself is never gated (`held_by_title_gate_cd_d6a`).
+  - `dagger_strip_activation` stays `off_by_default` (activation is a separate explicit step);
+    CD-D7 status concept stays NULL; ambiguous codes stay concept 0 + `pending_review` (CD-D5).
+  - **Rule approval is NOT a load authorization.** The only write path is
+    `load/condition_occurrence_load.py` + `run_condition_occurrence_single_load.py` (built
+    23.12.2026): one `--classification-key`, dry-run default, writes only with `--execute` AND
+    `--authorize-single-condition-load`, no bulk. First INSERT executed 23.12.2026 under the owner's
+    own named authorization (target = exactly 1 row, dossier §14.7). Remaining canonical candidates:
+    keys **15135** and **62511**, each needing its own named single-record authorization.
+  - **CD-D13 dedup is signed (23.12.2026, dossier §24) and implemented** in
+    `shared/condition_deduplication.py` (gated by the signed `deduplication` block — absent/pending =
+    inert), executed by both runners AFTER transform and BEFORE validation: one row per
+    `falldiagnosenid`, active rows only, diagartid 5>4>2, latest `feststdatum`, smallest
+    `falldiagartid`; grandfathering is mandatory and stands ABOVE the priority chain; conflicting
+    codes/versions/concepts in a group -> every row stays `pending_review`, never auto-select.
+    `transform/condition_occurrence_transform.py` and `load/condition_occurrence_load.py` must stay
+    dedup-free (guard tests); `tests/test_condition_deduplication.py` keeps a test-only reference
+    selector that must never move into production.
+  - Date guard implemented: `diagtypid` stays authoritative; `feststdatum` before the row's catalog
+    year or >3 years after sets `_catalog_date_state` and the validator keeps the row
+    `pending_review`; unevaluated without the dictionary from `orbis.diagnosetyp`
+    (`catalog_version_years_from_dictionary()`).
+  - Read-only drivers: `run_condition_occurrence_chain.py` (`--mapping-mode shadow|approved`,
+    default **shadow**; no `--execute`/authorization/record id) and
+    `run_condition_occurrence_readiness.py`. Hard caps an agent must not raise: **100 persons**
+    (`MAX_PERSON_LIMIT`, never clamped) and `--max-resolved-codes` (default 200), checked **before**
+    the first vocabulary read (each costs 0.6–1.3 s, ≈3 s per resolved code); use `--scope
+    population` instead of lifting caps.
+  - Source chain: `diagnosen` (`diagnr` + `diagtypid`, which is catalog **and** ICD-10-GM version —
+    a code is never meaningful without it) -> `fall_diagnosen` (**no date column**) ->
+    `fall_diag_arten` (`feststdatum`, `hauptneben`, `diagartid`, `stornoartid`). Installed
+    `condition_occurrence` now has a PK and 8 FKs (dossier §14.6 supersedes the "zero FKs" reading);
+    CD-D8 (parent visit must exist) and CD-D10 (id = `falldiagartid` of the selected row) are
+    loader-enforced.
+  - Dossier `docs/condition_concept_approval_record.md` is the signed record: §8/§10 rule texts and
+    confirmations, §14 approval overview, §15 ICD-10-GM version comparison, §16–§23 per-tier
+    confirmations (all tiers confirmed by name 2026-12-22), §17 version-23 close-out, §24 CD-D13.
+    Never widen §6/§10 beyond the recorded confirmations; a recommendation, coverage percentage or
+    `mapped_unique_standard_target` count is never an approval. The comparison tooling
+    (`run_condition_icd_version_comparison.py` et al.) never reads or writes the signed mapping file
+    and never releases a version (guard tests).
+  - `tests/condition_rule_examples.py` must not move into `transform/`.

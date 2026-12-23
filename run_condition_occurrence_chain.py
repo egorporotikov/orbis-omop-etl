@@ -5,8 +5,9 @@ the CD-rule transformer, the contract validator and the aggregate report, and it
 mapping engine in **approved** mode against the signed registry
 (``mappings/condition_occurrence_mapping.json``). Like every read-only runner it cannot write: no
 ``--execute``, no authorization flag, no record id, no loader import. The rule approval of
-2026-12-22 (dossier sections 6, 10, 14) is not a load authorization; a loader still does not exist
-and no code path here could call one.
+2026-12-22 (dossier sections 6, 10, 14) is not a load authorization; the only CONDITION write path
+is the controlled single-load runner ``run_condition_occurrence_single_load.py`` behind its own
+double-flag authorization, and no code path here could call it.
 
 Modes: ``shadow`` (default) reports what the engine could resolve while applying **no** concept;
 ``approved`` builds ``ApprovedConditionRules`` through the gate - which re-verifies the signed
@@ -46,7 +47,16 @@ from extract.condition_occurrence_postgres_extract import (
 from extract.postgres_utils import DEFAULT_POSTGRES_BATCH_SIZE, read_only_connection
 from reporting.condition_report import (
     format_condition_transformation_lines,
+    log_condition_quality_diagnostics,
     summarize_condition_transformation,
+)
+from shared.condition_deduplication import (
+    DEDUP_STATE_CONFLICTING,
+    DEDUP_STATE_GRANDFATHERED,
+    DEDUP_STATE_SELECTED,
+    DEDUP_STATE_SUPERSEDED,
+    apply_cd_d13_selection,
+    deduplication_decision,
 )
 from shared.condition_mapping_analysis import (
     DEFAULT_MAX_RESOLVED_CODES,
@@ -318,6 +328,40 @@ def run_condition_occurrence_chain(
         catalog_years=catalog_years,
         as_of=as_of,
     )
+    dedup_decision = deduplication_decision(config)
+    if (
+        dedup_decision is not None
+        and dedup_decision.enabled
+        and apply_concepts
+        and engine is not None
+    ):
+        from sqlalchemy import text
+
+        with read_only_connection(engine) as connection:
+            loaded_ids = {
+                int(value)
+                for value in connection.execute(
+                    text(
+                        f"SELECT condition_occurrence_id FROM {target_schema}.condition_occurrence"
+                    )
+                ).scalars()
+            }
+        resolved = apply_cd_d13_selection(
+            resolved, decision=dedup_decision, already_loaded_keys=loaded_ids
+        )
+        report["cd_d13"] = {
+            "approved_by": dedup_decision.approved_by,
+            "approved_at": dedup_decision.approved_at,
+            "states": {
+                state: int((resolved["_dedup_state"] == state).sum())
+                for state in (
+                    DEDUP_STATE_SELECTED,
+                    DEDUP_STATE_SUPERSEDED,
+                    DEDUP_STATE_GRANDFATHERED,
+                    DEDUP_STATE_CONFLICTING,
+                )
+            },
+        }
     resolved_outcome = validate_condition_candidates(
         resolved, approved_concepts=concepts, concept_lookup=lookup
     )
@@ -326,6 +370,9 @@ def run_condition_occurrence_chain(
         resolved,
         validation_summary=resolved_outcome.summary(),
         resolver_report=resolver.as_report(),
+    )
+    log_condition_quality_diagnostics(
+        resolved_outcome, resolved, LOGGER, resolver_report=resolver.as_report()
     )
     return report
 
@@ -457,8 +504,9 @@ def main() -> int:
             LOGGER.info(line)
         resolved = report.get("resolved") or {}
         LOGGER.info(
-            "CONDITION chain conclusion: concepts applied=%s, load_ready=%s, writes=%d; a loader "
-            "still does not exist and the rule approval is not a load authorization",
+            "CONDITION chain conclusion: concepts applied=%s, load_ready=%s, writes=%d; this "
+            "runner cannot write - the rule approval is not a write authorization, the only "
+            "write path is the single-load runner behind --execute plus its authorization flag",
             (resolved.get("validation") or {}).get("concepts_written", 0),
             (resolved.get("validation") or {}).get("load_ready", 0),
             report["writes_performed"],

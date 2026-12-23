@@ -191,11 +191,42 @@
       }
     ]
   },
+  "deduplication": {
+    "rule": "CD-D13",
+    "policy": "one_omop_row_per_diagnosis_row",
+    "approval_status": "approved",
+    "approved_by": "Egor Porotikov",
+    "approved_at": "2026-12-23",
+    "decided_by": "Egor Porotikov",
+    "decided_at": "2026-12-23",
+    "grandfathering": "mandatory",
+    "conflicting_group_action": "pending_review",
+    "selection_priority": [
+      "active_only_cd_d1",
+      "diagartid_5_discharge_diagnosis",
+      "diagartid_4_department_discharge_diagnosis",
+      "diagartid_2_admission_diagnosis",
+      "other_diagartid_lowest",
+      "latest_determined_at",
+      "smallest_falldiagartid"
+    ],
+    "id_rule": "CD-D10 unchanged: condition_occurrence_id = falldiagartid of the selected classification",
+    "dossier_reference": "docs/condition_concept_approval_record.md section 24.2 with the named confirmation of 2026-12-23",
+    "provenance": "Egor Porotikov confirmed strategy B (one OMOP row per falldiagnosenid) by name on 2026-12-23; the selection chooses a documentation stage inside one diagnosis group only - it never selects a concept against another concept.",
+    "decision_scope": "group-level candidate selection for CONDITION_OCCURRENCE loads; grandfathering blocks every group already represented in the target and never modifies the loaded row; conflicting codes, catalog versions or target concepts inside one group stay pending_review without any insert.",
+    "scope_limitation": "no effect on CD-D5, CD-D6, the title gate, CD-D7, CD-D9 or CD-D10; the single-record authorization rule of the loaders is untouched; bulk activation remains undecided",
+    "consumed_by": [
+      "shared/condition_deduplication.py",
+      "run_condition_occurrence_single_load.py",
+      "run_condition_occurrence_chain.py (approved mode only)"
+    ]
+  },
   "phase3_boundaries": {
-    "loader_implemented": false,
-    "execute_path": false,
-    "database_writes": false,
+    "loader_implemented": true,
+    "loader_shape": "guarded single-row loader only (load/condition_occurrence_load.py + run_condition_occurrence_single_load.py); no bulk path exists",
+    "execute_path": "single record only: --execute AND --authorize-single-condition-load AND one explicit --classification-key; every further row needs its own named authorization",
+    "database_writes": "one row loaded on 2026-12-23 under the owner's named single-record authorization (dossier section 14.7); nothing else may write",
     "transformer_applies_concepts_without_approval": false,
-    "note": "The approval gate is open as of 2026-12-22 (dossier sections 6, 10, 14). The transformer applies concept ids only through ApprovedConditionRules built by resolve_approved_condition_concepts, which verifies this file plus the installed vocabulary on every approved run; for the Stage A versions 39-42 the mandatory title gate (version_compatibility.title_gate, dossier section 10.1) additionally binds every application to title-unchanged codes. No loader exists and no runner may wire one; the rule approval is not a load authorization (dossier section 14 item 1)."
+    "note": "The approval gate is open as of 2026-12-22 (dossier sections 6, 10, 14). The transformer applies concept ids only through ApprovedConditionRules built by resolve_approved_condition_concepts, which verifies this file plus the installed vocabulary on every approved run; for the confirmed historical versions the mandatory title gate (version_compatibility.title_gate) additionally binds every application to title-unchanged codes. CD-D13 (deduplication, this file's deduplication block) is active as of 2026-12-23 and is executed only by shared/condition_deduplication.py after the transform. The rule approvals are not a general load authorization (dossier section 14 item 1)."
   }
 }

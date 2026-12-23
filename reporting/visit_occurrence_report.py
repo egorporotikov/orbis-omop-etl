@@ -1,7 +1,9 @@
 """Quality report generation for the VISIT_OCCURRENCE CSV pipeline."""
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -24,8 +26,14 @@ CARE_SITE_STATE_COLUMN = "care_site_state"
 
 def summarize_visit_occurrence_quality(
     quality_records: pd.DataFrame,
+    *,
+    visits: pd.DataFrame | None = None,
 ) -> tuple[dict[str, int], pd.DataFrame]:
-    """Return aggregate metrics and quality-issue group counts without row details."""
+    """Return aggregate metrics and quality-issue group counts without row details.
+
+    ``visits`` (optional) is the transformed VISIT_OCCURRENCE frame; it only adds aggregate
+    mapping-coverage counts, never concept ids or values.
+    """
     required_columns = {
         *DIAGNOSTIC_GROUP_COLUMNS,
         CARE_SITE_STATE_COLUMN,
@@ -47,6 +55,7 @@ def summarize_visit_occurrence_quality(
     missing_start = _missing_source_values(falls["aufndat"])
     missing_end = _missing_source_values(falls["entldat"])
     metrics = {
+        "source_fall_records": int(len(falls)),
         "included_visits": int(statuses.eq("included").sum()),
         "excluded_visits": int(statuses.eq("excluded").sum()),
         "invalid_visits": int(statuses.eq("invalid").sum()),
@@ -60,6 +69,18 @@ def summarize_visit_occurrence_quality(
         "missing_classification_statuses": int(
             issues.str.contains("no matching fall_status rows", regex=False, na=False).sum()
         ),
+        # PERSON reference quality: aggregate counts only, never identifiers.
+        "missing_person_identifiers": int(
+            issues.str.contains("missing person identifier", regex=False, na=False).sum()
+        ),
+        "invalid_person_identifiers": int(
+            (
+                issues.str.contains("persnr must be an integer", regex=False, na=False)
+                | issues.str.contains(
+                    "person_id is outside the signed 32-bit", regex=False, na=False
+                )
+            ).sum()
+        ),
         # CS-D9: which case unit the visit got, aggregate only
         "care_site_from_first_station": int(states.eq(CARE_SITE_STATE_ASSIGNED).sum()),
         "care_site_negative_station_placeholder_cases": int(
@@ -70,6 +91,16 @@ def summarize_visit_occurrence_quality(
         ),
         "care_site_case_units_unresolved": int(states.eq(CARE_SITE_STATE_NOT_RESOLVED).sum()),
     }
+    if visits is not None:
+        if "visit_concept_id" not in visits.columns:
+            raise ValueError("VISIT_OCCURRENCE visits are missing column: visit_concept_id")
+        concepts = visits["visit_concept_id"]
+        metrics["visits_with_visit_concept"] = int(concepts.notna().sum())
+        metrics["visits_without_visit_concept"] = int(concepts.isna().sum())
+        if "visit_type_concept_id" in visits.columns:
+            metrics["visits_with_type_concept"] = int(
+                visits["visit_type_concept_id"].notna().sum()
+            )
     grouped_counts = (
         quality_records.groupby(list(DIAGNOSTIC_GROUP_COLUMNS), dropna=False)
         .size()
@@ -86,12 +117,35 @@ def _missing_source_values(values: pd.Series) -> pd.Series:
     return text_values.isna() | text_values.str.strip().eq("").fillna(False)
 
 
+def _mapping_status_fragment(mapping_status: Mapping[str, Any]) -> str:
+    """Flatten aggregate mapping metadata; refuse anything non-scalar."""
+    parts: list[str] = []
+    for key, value in mapping_status.items():
+        if isinstance(value, (dict, list, tuple, set, pd.DataFrame)):
+            raise ValueError(
+                "VISIT_OCCURRENCE mapping status must stay aggregate scalar: " + str(key)
+            )
+        parts.append(f"{key}={value}")
+    return " ".join(parts)
+
+
 def log_visit_occurrence_quality_diagnostics(
     quality_records: pd.DataFrame,
     logger: logging.Logger,
+    *,
+    visits: pd.DataFrame | None = None,
+    mapping_status: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, int], pd.DataFrame]:
-    """Log aggregate diagnostics only; never emit quality-record detail."""
-    metrics, grouped_counts = summarize_visit_occurrence_quality(quality_records)
+    """Log aggregate diagnostics only; never emit quality-record detail.
+
+    ``mapping_status`` carries aggregate mapping metadata (mode, source of concepts, reviewer,
+    care-site rule) so VISIT_OCCURRENCE reports in the same shape as VISIT_DETAIL does.
+    """
+    metrics, grouped_counts = summarize_visit_occurrence_quality(
+        quality_records, visits=visits
+    )
+    if mapping_status:
+        logger.info("VISIT_OCCURRENCE DQ mapping %s", _mapping_status_fragment(mapping_status))
     for metric, count in metrics.items():
         logger.info("VISIT_OCCURRENCE DQ metric %s=%d", metric, count)
     for record_type, record_status, quality_issues, record_count in (

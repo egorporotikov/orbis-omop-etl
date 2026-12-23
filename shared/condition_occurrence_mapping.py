@@ -26,6 +26,7 @@ from typing import Any
 
 from sqlalchemy import Engine
 
+from shared.condition_deduplication import deduplication_decision
 from shared.condition_mapping_analysis import (
     CODE_STATE_CODE_ABSENT,
     CODE_STATE_MAPPED_UNIQUE,
@@ -367,6 +368,9 @@ def load_condition_mapping_config(
             "CONDITION proposed_rules must carry exactly one entry per decision CD-D1 ... CD-D12"
         )
     registry = LocalMappingRegistry.from_records(config["mappings"])
+    # CD-D13 (dossier §24, signed 2026-12-23): an absent block keeps the rule inert; a present
+    # block is validated here so a drifted chain or an unsigned "approved" refuses the config.
+    deduplication_decision(config)
     roles = config["concept_roles"]
     if not isinstance(roles, dict) or CONDITION_TYPE_CONCEPT_ROLE not in roles:
         raise ValueError(

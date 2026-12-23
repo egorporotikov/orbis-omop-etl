@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from datetime import date, datetime
 import re
+from threading import RLock
 from typing import Any
 
 from sqlalchemy import MetaData, Table, func, inspect, select
@@ -83,9 +84,23 @@ class VocabularyRepository:
         self.engine = engine
         self.schema = schema
         self.batch_size = batch_size
+        self._table_cache: dict[str, Table] = {}
+        self._table_lock = RLock()
 
     def _table(self, connection: Connection, name: str) -> Table:
-        return Table(name, MetaData(), schema=self.schema, autoload_with=connection)
+        """Reflect a table once per repository; the shape is static for one run.
+
+        Before this cache every repository call re-reflected through ``pg_catalog`` - measured
+        2026-12-23 as ~97 of ~99 seconds of a CONDITION single-load dry run. Reflection only
+        reads the catalog, so caching never changes query semantics or read-only behaviour.
+        """
+        with self._table_lock:
+            cached = self._table_cache.get(name)
+        if cached is not None:
+            return cached
+        table = Table(name, MetaData(), schema=self.schema, autoload_with=connection)
+        with self._table_lock:
+            return self._table_cache.setdefault(name, table)
 
     def discover(self) -> VocabularyDiscovery:
         """Return vocabulary versions, aggregate counts, relationship types, and schema metadata."""
