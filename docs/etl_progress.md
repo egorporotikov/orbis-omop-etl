@@ -1583,9 +1583,295 @@ Referenzprüfung) und CONDITION_OCCURRENCE in einem Lauf vorzubereiten -
   (`tests/test_single_patient_omop_load.py`), gesamt **716 passed / 11 skipped**,
   `unittest discover` OK. Keine Writes, keine Commits/Pushes.
 
+## Single-Patient-Import: kontrollierter Schreibmodus implementiert (Stand 28.12.2026, vierzigster Schritt)
+
+* **Auftrag:** der geplante Schreibmodus aus `docs/single_patient_omop_load_write_plan.md` ist
+  jetzt implementiert - ein autorisierter `--person-id` schreibt alle ladebereiten Zeilen
+  parent-first in GENAU einer Transaktion (PERSON → VISIT_OCCURRENCE → VISIT_DETAIL →
+  CONDITION_OCCURRENCE), CARE_SITE bleibt referenz-only. Bestehende Guard-Loader, Transformer
+  und Mappings werden wiederverwendet; kein zweiter Mapping-Pfad, kein Bulk, kein UPDATE,
+  DELETE oder MERGE. Die einzelnen Einzel-Runner sind unverändert.
+* **Transaktions-Adapter (Schritt 1):** `load_visit_occurrence`, `load_visit_detail`,
+  `load_condition_occurrence`, `load_person_batches` und `load_person` nehmen jetzt ein
+  optionales `connection` an. Mit Fremd-Connection laufen alle Prüfungen und Inserts auf der
+  Connection des Aufrufers; Commit und Rollback gehören dem Aufrufer, alle Guards bleiben auf
+  demselben Codepfad. Ohne Parameter ist das Verhalten byte-identisch wie bisher
+  (`tests/test_load_connection_adapter.py`, 7 Tests: Insert+Rollback verschwindet spurlos,
+  Bestandskonflikt ohne Überschreibung, Eltern-Guard gilt auch extern, Dry-run schreibt nie).
+* **Scheduler und Guards (Schritte 2-3) in `run_single_patient_omop_load.py`:**
+  `--execute` und `--authorize-single-patient-omop-load` sind zwingend paarweise und werden vor
+  jedem Datenbankkontakt geprüft; fehlendes Paar ⇒ ValueError, keine Engine-Berührung.
+  Reihenfolge in der Transaktion: Patient-Lock `pg_advisory_xact_lock(202612230, person_id)`
+  zuerst (serialisiert Parallel-Läufe auf derselben Patientenkette; auf Nicht-PostgreSQL ein
+  No-Op, in Tests injizierbar) → frisches Neulesen der Ziel-IDs innerhalb der Transaktion →
+   Parent-first-Inserts. Arbeitsmenge bleibt read-phasen-klassifiziert: nur Zeilen, die die
+   Read-Phase als `load_ready` klassifiziert hat, sind Kandidaten; die Elternexistenz wird nach
+   jedem Eltern-Stage auf der frischen Transaktionssicht neu beurteilt - die ursprünglich
+   protokollierte Regel "ein erst in dieser Transaktion eingefügter Elternsatz macht sein Kind
+   nie ladebereit (Konvergenz über Folgeläufe)" wurde am selben Tag durch den einundvierzigsten
+   Schritt korrigiert. Eigenes Ziel-ID bereits vorhanden ⇒
+  überspringen (Idempotenz/Wiederaufnahme); Konflikt oder fehlende Elternreferenz im Loader ⇒
+  ValueError ⇒ kompletter Patienten-Rollback. CD-D13 läuft erneut mit den frischen Ziel-IDs,
+  damit Grandfathering korrekt greift; condition-Arbeitsrahmen werden auf das installierte
+  16-Spalten-Vertragsbild projiziert. Statusberichte: `committed / noop / refused /
+  rolled_back`, Kennzahlen aggregiert, keine Patienten-IDs in Logs.
+* **Tests (Schritt 4):** Write-Modus-Suite auf dateibasiertem SQLite
+  (`tests/test_single_patient_omop_write.py`, 10 Tests: Erfolgslauf, Parent-first-Reihenfolge
+  per Hook-Spy, Gesamt-Rollback bei Stage-Fehler, ID-Konflikt nach veralteter Sicht ⇒
+   Rollback unverändert, idempotenter Zweitlauf `noop` mit Grandfathering, Same-Transaction-
+   Parent-Promotion (kompletter Patient in einem Lauf; vom einundvierzigsten Schritt
+   übernommen), Read-Fehlschlag ⇒ `refused` ohne jeden Schreibversuch,
+  Lock zuerst und blockierter Lock ⇒ Rollback, Autorisationspaar, Dry-run auf
+  Write-Backend schreibt nichts). Gemeinsame Fixtures liegen in `tests/single_patient_harness.py`
+  (bewusst nicht `test_*`-benannt). Wichtigster Befund dabei: In-Memory-`sqlite:///:memory:`
+  rollt bei geschlossener Innen-Connection die Außen-Transaktion still zurück - die
+  Write-Tests laufen deshalb absichtlich auf Datei-SQLite. Die Dry-run-Guard-Tests sind auf die
+  neue Wirklichkeit umgeschrieben (exakte Flag-Menge inkl. Write-Paar, keine Bulk-Flags,
+  Code-Scan verbietet INSERT/UPDATE/DELETE/MERGE/ON CONFLICT und CSV-Pfade im Runner, jedes
+  `execute=True` muss an eine External-Connection gebunden sein).
+* **Regression gesamt (28.12.2026):** `python -m pytest tests` **736 passed / 11 skipped**,
+  `python -m unittest discover -s tests` Ran 736 OK. Gegen 716 sind 2 Adapter-Rollback-Tests
+  der Bestands-Suiten, 7 Adapter-Tests und 10 Write-Tests neu. Gegen `dev_omop` wurde NICHTS
+  geschrieben; der Write-Modus ist ausschließlich synthetisch verifiziert und wartet auf die
+  separate namentliche Freigabe des Verantwortlichen für den ersten echten Einzel-Patienten-
+   Import. Keine Commits/Pushes aus diesem Schritt.
+
+## Single-Patient-Import: Parent-Promotion binnen derselben Transaktion und ehrliche CD-D13-Zählung (Stand 28.12.2026, einundvierzigster Schritt)
+
+* **Auftrag nach erstem Dry-run am echten Patienten 478695:** zwei Punkte untersucht - ob ein
+  erst in der Transaktion eingefügter Elternbesuch seine Kinder erreichen kann, und warum der
+  CONDITION-Bucket `already_in_target=0` meldete, obwohl CD-D13-Grandfathering eine vorhandene
+  Gruppe erkennt.
+* **Untersuchung 1 (Parent-First) - Antwort ja, und Umsetzung:** die Loader prüfen die
+  Elternexistenz mit einem SELECT auf derselben (`connection`), und jede Transaktion sieht ihre
+  eigenen, noch nicht committeten Inserts - in PostgreSQL wie in SQLite. Die bisherige
+  Runner-Regel, ein in dieser Transaktion eingefügter Elternsatz fördere sein Kind nie, war damit
+  zu konservativ: ein kompletter Patient brauchte drei autorisierte Läufe. Der Scheduler liest
+  nach dem PERSON- und nach dem VISIT_OCCURRENCE-Stage die Ziel-IDs auf derselben Connection neu
+  und leitet die noch offenen Kinder-Stufen neu ab. Es ändert sich ausschließlich die
+  Elternexistenz; Approval-Gate, Titel-Gate, CD-D5, Datums-Wache und CD-D13 laufen bei jedem
+  Neuablauf unverändert und blockieren weiter. Der Loader bleibt die eigentliche Grenze: er
+  verweigert ein Kind mit fehlendem Elternsatz und rollt den ganzen Patienten zurück; der
+  Runner-Filter ist nur Vorfilter, damit ein korrekt wartendes Kind die Transaktion nicht
+  grundlos abbricht.
+* **Untersuchung 2 (CD-D13-Zählung) - Zählweise korrigiert, Semantik unverändert:** eine
+  grandfatherete Gruppe ist genau deshalb im Ziel, weil eine ihrer eigenen Kandidatenzeilen schon
+  geladen ist. Diese Zeile wurde bisher über `outcome.excluded` als `excluded` gezählt, obwohl
+  ihre Primärschlüssel-ID im Ziel liegt, darum `already_in_target=0`. Der Bucket-Zähler sichtet
+  jetzt auch die ausgeschlossenen Zeilen: liegt die eigene `condition_occurrence_id` im Ziel,
+  zählt sie als `already_in_target`, sonst als `excluded`. Das ist reine Berichterstattung - die
+  Grandfathering-Sicht bleibt unverändert im CD-D13-DQ-Zähler (`grandfathered`), und der
+  Schreibpfad fasst eine grandfatherete Gruppe weiterhin nie an.
+* **Tests:** `tests/test_single_patient_omop_write.py` auf 12 Tests erweitert (derselbe Lauf
+  speichert die ganze Kette - Parent-Promotion; das Ambiguitäts-Concept bleibt nach Promotion
+  `pending` - Gate unverrückt; grandfatherete Zielzeile zählt ehrlich als `already_in_target`;
+  idempotenter Zweitlauf meldet `already_in_target=1`). Der alte laufweise-Konvergenz-Test ist
+  durch den Ein-Lauf-Promotion-Test ersetzt. Regression gesamt **738 passed / 11 skipped**,
+  `unittest discover` OK. Gegen `dev_omop` wurde nichts geschrieben; der Write-Modus bleibt
+   ausschließlich synthetisch verifiziert und wartet auf die namentliche Einzel-Patienten-
+   Freigabe. Keine Commits/Pushes.
+
+## Single-Patient-Import: Sicherheitsprüfung auf echter PostgreSQL und nachgemessene Insert-Zahl (Stand 28.12.2026, zweiundvierzigster Schritt)
+
+* **Auftrag:** neunte Sicherheitsprüfung vor dem ersten echten Import - Transaktionsverhalten auf
+  einer isolierten echten PostgreSQL prüfen (Promotion, Rollback am letzten Stage, Advisory-Lock,
+  CD-D13-Grandfathering, nur approved/load-ready), alle Regressionen laufen lassen, die erwartete
+  Insert-Zahl aus den aktuellen Daten nachmessen. Weiter: keine Schreibung gegen `dev_omop`, keine
+  Commits/Pushes.
+* **Isolation:** an der realen Instanz fehlen `CREATEDB` und das Anlegen eines Schemas in
+  `datalake`; der Rollen gehören nur `datalake`/`postgres`. Die Prüfung lief deshalb gegen einen
+  Wegwerf-Container `postgres:17.4-alpine` (gleiche Majorversion wie der Produktknoten, 17.4,
+  Isolation `read committed` read-only erfragt) in einer zufälligen `sp_write_test_<id>`-
+  Schema; `orbis`/`dev_omop` werden vom Guard hart abgelehnt.
+* **Beweissuite:** `tests/test_single_patient_omop_write_postgres.py` (4 Opt-in-Tests, Muster wie
+  `tests/test_person_csv_loader_postgres.py`) auf PostgreSQL 17.4 grün: (1) eine Transaktion auf
+  LEERER Zielablage fördert die Eltern - Person, Besuch, Detail und CD-D13-Gewinner committen im
+  selben Lauf; (2) erzwungener Fehler am letzten CONDITION-Stage rollt den ganzen Patienten
+  zurück, auch die zuvor eingefügten Detailzeilen, Bestandszeilen bleiben unberührt; (3) ein von
+  einer Zweitverbindung gehaltenes echtes `pg_advisory_xact_lock` blockiert den Schreiber messbar
+  bis zum Commit der Zweitverbindung; (4) grandfatherete Gruppen zählen ehrlich, und es landen nur
+  approvede, lastbereite Zeilen im Ziel - das Ambiguitäts-Concept landet nie.
+* **Nebenbefund behoben:** `fetch_dataframe` belässt `stream_results` (Server-Cursor) auf der
+  übergebenen Verbindung; ein späterer INSERT auf derselben Verbindung stirbt in PostgreSQL als
+  `DECLARE CURSOR FOR INSERT`. Die Frischsicht-Leser in `_fetch_target_ids` nutzen deshalb jetzt
+  ein normales `connection.execute` (patientenbegrenzt, klein). Auf SQLite war das unsichtbar.
+* **Nachgemessene Insert-Zahl statt 19: erwartete 18.** Die Klassifizierung des Schreibpfads selbst,
+  read-only auf frischer Sicht nachgespielt (aggregiert, ohne Kennungen), ergibt für den
+  Kandidatenpatienten: `person=0 visit_occurrence=2 visit_detail=12 (5 + 7 befördert)
+  condition_occurrence=4 (2 + 2 befördert)`, Gesamtsumme 18. Eine der drei
+  `parent_visit_absent_cd_d8`-Bedingungen bleibt wartend, weil ihr Elternbesuch nicht unter den
+  zwei einfügbaren Besuchen ist - die zuvor genannte 19 zählte einen Beförderung zu viel.
+* **Regression:** `pytest tests` **738 passed / 15 skipped** (11 PERSON- + 4 neue PG-Opt-in-Tests),
+  `unittest discover` Ran 738 OK; die PG-Suite ohne Opt-in-Variable übersprungen. Zielzeilenzahlen
+  gegen `dev_omop` unverändert; keine Commits/Pushes.
+
+## Post-Load-Validierung: Ein Patient, Quelle gegen Ziel, vollständig read-only (Stand 28.12.2026, dreiundvierzigster Schritt)
+
+* **Auftrag nach dem ersten committed Import (PERSON 0, VISIT_OCCURRENCE 2, VISIT_DETAIL 12,
+  CONDITION_OCCURRENCE 4):** ein Validierungs-Läufer, der alle Quelldaten des Patienten durch
+  dieselben bestehenden Pipelines schickt und die tatsächlichen Zielbestände dagegenhält -
+  IDs/Beziehungen, Datums-/Zeitintervalle, Concept-Mappings, CARE_SITE-Referenzen, CD-D13-
+  Gruppierung, Pending-/Excluded-Gründe; fehlende, zusätzliche und abweichende Zeilen getrennt;
+  Bestandszeilen ebenfalls fachlich geprüft; aggregiert, keine Kennungen in Logs; keine Schreibrechte,
+  keine Commits. Keine neuen Mapping-Entscheidungen - die Erwartung ist ausschließlich, was die
+  bestehenden Pipelines ableiten.
+* **Umsetzung:** `validate_single_patient_omop.py` (Runner, nur lesend, keine Autorisierung,
+  kein `--execute`) mit Logik in `validation/single_patient_omop_validation.py`; Lesepfade über
+  `read_only_connection`, Erwartungs-/Ist-Rahmen im Speicher verglichen, Exit 0 aligned /
+  2 attention / 1 error. Wiederverwendet: Trockenlauf samt Sammel-Rahmen, Approval-Gates,
+  CD-D13 samt Grandfathering, Titel-Gate, CS-D9-Auflösung.
+* **Zwei Validierungsregeln, die der Lade-Pfad nicht braucht:** die Blockliste läuft auch über
+  eine Sicht OHNE Dedup - eine Zeile, die der Validator selbst auf `pending`/`rejected` hält,
+  darf nicht im Ziel liegen, auch wenn Grandfathering die Gruppe inzwischen erklärt; und
+  `extra_in_target` bedeutet unbekannte Herkunft - eine eingetragene Kandidatenzeile erscheint
+  als Verletzung oder Gruppen-Fund, nie als "extra".
+* **Erster echter Lauf am importierten Kandidatenpatienten (read-only, aggregiert):** alle
+  Stufen `ok`; VISIT_OCCURRENCE 3/3, VISIT_DETAIL 13/13, CONDITION_OCCURRENCE 5/5 im Ziel,
+  `missing=0 extra=0 deviating=0`, Eltern-/Personen-Referenzen 0 Verletzungen, CARE_SITE 5/5
+  referenziert und vorhanden, CD-D13: 0 doppelt geladene Gruppen, 5 grandfatherete Gruppen mit
+  je genau einer Zielzeile.   Befunde gesamt 2, beide in BESTANDSZEILEN vor diesem Import: die
+  PERSON-Zeile weicht in Concept-/Jahres-/Datums-/Quellwert-Feldern von der heutigen Pipeline-
+  Ableitung ab (sie wurde je vor dem aktuellen Stand geladen), und ein Bestandbesuch weicht in
+  einem Referenzfeld ab. Exit 2 (attention) - die 18 neu geschriebenen Zeilen sind selbst
+  fehlerfrei. Die Provenanz beider Findings ist read-only aufgeklärt und liegt als Dossier
+  `docs/provenance_single_patient_findings.md` vor: PERSON-Zeile = Muster der 1,64-Mio.-
+  Massenbefüllung (nur 6 Projektladezeilen haben die betroffenen Felder; nicht dieses Projekt),
+  Bestandbesuch = eigene Stufe vor CS-D9 (Laden vor 18.12, Regel kam 21.12). Keine Korrektur,
+  keine Mapping-Änderung.
+* **Tests:** `tests/test_single_patient_omop_validation.py` (14 synthetische Offline-Tests auf
+  der gemeinsamen Fixture: aligned nach Komplettschreibung, fachlicher Bestandlauf mit
+  gemeldeten Abweichungen, fehlend/zusätzlich/abweichend getrennt, Doppel-Load-Gruppe,
+  gewartete Zeile im Ziel, Referenzverletzung, Stage-Fehler => error, reine Vergleichs- und
+  Normalisierungs-Funktionen; Guard: kein Schreib-SQL, keine Schreib-Argumente,
+  `read_only_connection` + Vertragsspalten). Regression gesamt **752 passed / 15 skipped**,
+  `unittest discover` Ran 752 OK. Gegen `dev_omop` wurde nichts geschrieben; keine Commits.
+
+## Multi-Patient-Benchmark: die Single-Patient-Pipeline bis 1000 Patienten (Stand 28.12.2026, vierundvierzigster Schritt)
+
+* **Runner:** `run_multi_patient_omop_benchmark.py` - vollständig read-only (nur
+  `read_only_connection`, kein `--execute`, keine Autorisierung, keine Bulk-Option, kein
+  Loader-Import; Guard-Tests scannen Quelle und Argumentmenge). Pro Patient läuft die
+  UNVERÄNDERTE `run_single_patient_omop_dry_run` samt aller Approval-Gates, Titel-Gate und
+  CD-D13; die Single-Patient-Pipeline selbst wurde nicht angefasst.
+* **Selektion:** deterministisch und berechtigungsbegrenzt - nur Patienten, deren PERSON
+  bereits in der freigegebenen Ziel-Population liegt UND die einen abgeschlossenen ORBIS-Fall
+  tragen, `ORDER BY person_id LIMIT n`; harter Cap `MAX_BENCHMARK_PATIENTS = 1000`.
+* **Geschwindigkeit ohne Verhaltensänderung:** patientenunabhängige Gate-Eingänge
+  (Visit-Regeln, Detail-Freigabe, Condition-Config/Konzepte/Resolver, Katalog-Jahres-Wörterbuch)
+  werden einmal pro Lauf aufgelöst und über die bestehenden DI-Parameter injiziert.
+* **Messung gegen das echte Schema (aggregiert):** limit 2 -> 102 s, limit 10 -> 419 s
+  (Ø 40,8 s, p95 65,1 s), limit 50 -> 2049 s (Ø 40,7 s, p95 66,2 s, max 76,1 s); 62/62
+  erfolgreiche Dry-runs, keine Stage-Fehler, kein `invalid`, keine conflicting Dedup-Gruppen.
+ visit_detail/Condition sind in der ungeladenen Kohorte parentenbedingt `pending` (CD-D8-Kette),
+  die Besuche selbst `load_ready`. Details und Hochrechnung (100 ≈ 1,1 h, 1000 ≈ 11,3 h):
+  `docs/multi_patient_benchmark.md`.
+* **Tests:** `tests/test_multi_patient_benchmark.py` (8): deterministische, zulassungsgeprüfte
+  Selektion; Limit-Cap; Aggregation über Patienten; Fehlerbuchführung (Exception und Stage-Fehler
+  zählen, brechen nicht); leerer Kohortenfall; Log-Freiheit von Patienten-Kennungen und
+  Quellcodes; Quellen-Guard auf Schreib-SQL/Schreib-Argumenten.
+* Keine Commits/Pushes; gegen `dev_omop` wurde nichts geschrieben.
+
+## Performance Phase 1 und 2A: Profiling, Read-only-Scope, Reflection-Cache (Stand 28.12.2026, fünfundvierzigster Schritt)
+
+* **Phase 1 (nur Messung, Bericht `docs/performance_profiling_phase1.md`):** die Pipeline ist
+  netzwerklatenzgebunden, nicht datenbanklastig (cProfile: 33,3 von 34,6 s in `psycopg wait`).
+  Pro Patient ~725 Statements, ~67 READ-ONLY-Kurztransaktionen (je 2 `SET`-Round-Trips) und
+  ~1270 pg_catalog-Reflection-Statements; die größte Stage ist die Condition-Stufe (22,4 s).
+* **Phase 2A (implementiert):** `read_only_scope` in `extract/postgres_utils.py` - eine geteilte
+  READ-ONLY-Transaktion pro Patient im Benchmark; verschachtelte `read_only_connection(engine)`
+  reusing dieselbe Connection (thread-lokal, engine-isoliert, anderer Engine => Ablehnung), die
+  Transaktion wird auf JEDEM Exit-Pfad explizit zurückgerollt, ein `commit` existiert nirgends.
+  `shared/table_reflection.py` - Reflection-Cache pro Engine (WeakKey, Schlüssel (schema,
+  tabelle)), genutzt von allen Extract-Modulen, dem Concept-Klassen-Check und den Loader-
+  Reflektionen; keine globalen Engine-übergreifenden Einträge, fehlgeschlagene Reflection
+  vergiftet den Cache nicht. Der Write-Modus (`run_single_patient_omop_load.py`
+  `--execute`) ist unverändert und referenziert den Scope nicht (Guard-Test).
+* **Messung, identische 10-Patienten-Kohorte, Vorher/Nachher:** Wall 421,5 s -> 306,3 s
+  (Ø 41,1 -> 29,5 s, p95 66,0 -> 45,7 s); Statements 6403 -> 2055 (davon Reflection
+  4361 -> 1271, READ-ONLY-Transactions 654 -> 25, `SET LOCAL` 654 -> 25); Pool-Checkouts
+  654 -> 25; Statement-Ausführungszeit 197,8 s -> 17,7 s. Die 734 Business-SELECTs sind
+  absolut zählgleich.
+* **Identitätsnachweis:** Bucket-Zähler, Care-Site-Zustände, Dedup-Kennzahlen,
+  Erfolgs-/Fehlerbuchführung sind zwischen Vorher- und Nachher-Lauf EXAKT identisch
+  (JSON-Digest-Vergleich). CD-D13, CS-D9, Titel-Gate, Approval-Gates: unverändert.
+* **Tests:** `tests/test_read_only_scope_and_reflection_cache.py` (17): Connection-Reuse,
+  Engine-Isolation, Thread-Isolation, Rollback auf Happy-Path und Fehlerpfad, kein Commit im
+  Scope-Quelltext, Write-Runner referenziert den Scope nicht; Reflection-Cache: Treffer ohne
+  Statements, Cache-Keys, kein Vergiften, Engine-Trennung. Regression **777 passed / 15 skipped**,
+  `unittest discover` Ran 777 OK; die 4 PostgreSQL-Schreibtests + 7 Adapter-Tests sind auf
+  echtem PostgreSQL 17.4 grün (11 passed). Gegen `dev_omop` wurde nichts geschrieben;
+  keine Mapping-Änderung; keine Commits/Pushes.
+
+
+## Performance Phase 2B: CS-D9-Wiederverwendung und Approval-Verifizierung pro Lauf (Stand 28.12.2026, sechsundvierzigster Schritt)
+
+* **CS-D9 pro Lauf (Maßnahme 3):** die Visit-Stufe löst die Fall-Einheiten über CS-D9 auf;
+  die Care-Site-Stufe löste dieselben Fälle mit denselben Eingaben ein zweites Mal neu.
+  Der Trockenlauf legt die Auflösung jetzt in einem Laufzustands-Wörterbuch ab, das die
+  Care-Site-Stufe wiederverwendet; ohne Vortastring (Direktaufruf, altes Verhalten) resolving
+  die Stufe wie gehabt selbst. Kein globaler Cache: das Wörterbuch lebt nur innerhalb eines
+  `run_single_patient_omop_dry_run`-Aufrufs. Messung allein: 306,3 -> 289,9 s, Statements
+  2055 -> 2035 (genau die zwei Resolution-SELECTs pro Patient weniger).
+* **Approval-Verifizierung pro Lauf (Maßnahme 4):** `resolve_approved_condition_concepts`
+  prüft das signierte Registry gegen die installierte Vokabel - der Benchmark-Bereitschafts-
+  schritt tut das seit je einmal pro Lauf und scheitert hart, wenn das Gate ablehnt; die
+  Auflösung wird jetzt über denselben DI-Mechanismus wie Visit-Regeln und Resolver pro
+  Patient weitergereicht (`condition_concepts`). Ohne DI-Parameter - jeder Einzel-Patient-
+  Läufer und der Schreibmodus - verifiziert die Condition-Stufe wie bisher selbst; der
+  Schreibmodus übergibt den Parameter nie (Guard-Test auf die Schreibquelle).
+  Messung allein: 289,9 -> 287,5 s, Statements 2035 -> 2015 (Vokabel-Pin- und
+  Concept-Klassen-Prüfung pro Patient entfällt).
+* **Kumuliert Phase 2A+2B auf derselben 10er-Kohorte:** Wall 421,5 -> 287,5 s
+  (Ø 41,1 -> 27,7 s, p95 66,0 -> 43,8 s), Statements 6403 -> 2015, Transaktionen 654 -> 25.
+  Bucket-Zähler, Care-Site-Zustände, Dedup-Kennzahlen (CD-D13), Pending-/Excluded-Zähler und
+  Erfolgsbuchführung nach jedem einzelnen Schritt EXAKT identisch (JSON-Digest-Vergleich
+  über alle Läufe).
+* **Tests:** `tests/test_phase2b_care_site_and_concept_reuse.py` (7): eine Resolution pro
+  Trockenlauf, Reportgleichheit mit/ohne Wiederverwendung, Stufe ohne Cache resolving selbst,
+  kein globales Cache-Zustandsobjekt; Verifizierung ohne DI pro Trockenlauf, injizierte
+  Konzepte überspringen Nachprüfung bei identischen Buckets/Gate/CD-D13-Werten,
+  Schreibquelle injiziert nie. Regression **784 passed / 15 skipped**, `unittest discover` OK;
+  die PostgreSQL-Schreibsuite (4) plus Adapter-Tests (7) erneut grün auf echtem PostgreSQL
+  17.4 (11 passed). Gegen `dev_omop` wurde nichts geschrieben; keine Mapping-Änderung;
+  keine Commits/Pushes.
+
+## Performance Phase 2C: CTE-Bündelung der ORBIS-Quellabfragen (Stand 28.12.2026, siebenundvierzigster Schritt)
+
+* **Ausgang (EXPLAIN ANALYZE, read-only, echter Datenbestand, PostgreSQL 17.4):** die vier
+  Frames der Einzel-Patient-Kette kosteten vier Separate Parallel-Seq-Scans über `fall`
+  (je ~1,0-1,1 s) plus bei den Klassifikationen einen Parallel-Seq-Scan über 33 Mio.
+  `fall_diag_arten`-Zeilen (1,9 s) und einen `fall_status`-Seq-Scan PRO Falls-Zeile
+  (SubPlan, 90 ms x n). Gesamt ~8,4 s/Patient.
+* **Umsetzung:** zwei CTE-Statements in `extract/condition_occurrence_postgres_extract.py` -
+  `extract_condition_cases_with_windows` (ein `MATERIALIZED`-Scan liefert Fall-Felder UND
+  die CD-D3-Zeitstempel; der `fall_status`-Nachweis ist einmal pro Statement statt pro Fall
+  vorgeprüft, boolesch identisch zur bisherigen `EXISTS`-Bedingung) und
+  `extract_condition_diagnosis_classifications` (Person-Fälle als CTE, Diagnosen und
+  Klassifikationen in einer Abfrage; die Aufteilung in die beiden alten Frames erfolgt
+  primärkey-exakt, ohne Duplikate und mit unveränderter INNER-/NULL-Semantik).
+  Das `MATERIALIZED`-Keyword ist dialect-gesteuert (nur PostgreSQL 12+). Die vier alten
+  Extraktoren bleiben für Ketten- und Readiness-Läufer unverändert.
+* **Äquivalenzbeweis auf dem echten Schema (read-only, identische 10er-Kohorte):** 40 von 40
+  Frame-Vergleichen (cases, windows, diagnoses, classifications je Patient) Spalten-,
+  Zeilen- und wertgleich inkl. NULL-Behandlung; Rohextraktion 88,2 s -> 52,9 s.
+* **Messung (derselbe Benchmark, einzelne Stufe):** 287,5 -> 251,3 s Wall, Ø 27,7 -> 24,0 s,
+  p95 43,8 -> 36,5 s, Statements 2015 -> 1995 (genau zwei eingesparte Statements pro
+  Patient = vier Abfragen -> zwei). Buckets, Care-Site-Zustände, CD-D13-Dedup,
+  Pending-/Excluded- und Erfolgsbuchführung wieder EXAKT identisch (JSON-Digest).
+* **Kumuliert Phase 2A/2B/2C:** Ø 41,1 -> 24,0 s (-42 %), Wall 421,5 -> 251,3 s,
+  Statements 6403 -> 1995, READ-ONLY-Transaktionen 654 -> 25; nach jedem Schritt identische
+  Ergebnis-Zähler.
+* **Tests:** `tests/test_condition_bundle_extract_phase2c.py` (6): Frame-Äquivalenz alt/gegen
+  neu auf synthetischer SQLite-Kette, NULL-Links-/Storno-Semantik, leere Auswahl,
+  Dialect-Wächter (SQLite ohne MATERIALIZED-Keyword, PostgreSQL damit), Splitter-Grenzen.
+  Regression **790 passed / 15 skipped**, `unittest discover` OK; die
+  PostgreSQL-Schreibsuite plus Adapter-Tests erneut grün auf echtem PostgreSQL 17.4
+  (11 passed). Gegen `dev_omop` wurde nichts geschrieben; keine Mapping-Änderung;
+  keine Commits/Pushes.
+
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 716 bestandene Tests am 23.12.2026 (`python -m pytest tests`, inklusive 11 übersprungener Opt-in-Integrationstests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet) und 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing) hinzu.
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 790 bestandene Tests am 28.12.2026 (`python -m pytest tests`, inklusive 15 übersprungener Opt-in-Integrationstests: 11 PERSON-Lader- und 4 Single-Patient-Schreibmodus-PostgreSQL-Tests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet), 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing), 7 Adapter-Tests, 12 Write-Modus-Tests, 14 Post-Load-Validierungstests, 8 Multi-Patient-Benchmark-Tests des Single-Patient-Schreibmodus, 17 Read-only-Scope-/Reflection-Cache-Tests, 7 Phase-2B-Wiederverwendungs-Tests und 6 Phase-2C-Bündel-Extraktor-Tests hinzu.
  Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader und der CARE_SITE-Abgleich sind nur synthetisch verifiziert; der CARE_SITE-Abgleich wurde zusätzlich read-only gegen die echten Schemas ausgeführt. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 Für die Kette PERSON → VISIT_OCCURRENCE → VISIT_DETAIL gibt es zwei geprüfte Ebenen: synthetische Parent-First-Integrationstests (`tests/test_parent_first_integration.py`, echte Guard-Runner auf In-Memory-SQLite, ohne Datenbankzugriff) und einen gemeinsamen Read-only-Prüfbefehl `run_all_postgres_etl.py`, der alle drei Pipelines gegen eine gemeinsame Engine in Abhängigkeitsreihenfolge ausführt (`shared/db_engine.database_engine`). Der Prüfbefehl besitzt weder `--execute` noch eine Autorisierung noch ein Datensatzkennzeichen und kann daher nicht schreiben; die Stage-Ausgabe ist aggregiert. Verifiziert am 18.12.2026 mit `--row-limit 5`: alle drei Stufen `ok`, `writes=0`, Exit-Code 0, Zielzeilenzahlen unverändert (person 1.640.060, visit_occurrence 1, visit_detail 0, care_site 9.838). Die VISIT_DETAIL-Stufe meldet dabei `approval_pending`, was die fehlende Fachfreigabe von einem technischen Fehler trennt.

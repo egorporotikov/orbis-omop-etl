@@ -6,7 +6,7 @@ from numbers import Integral
 from typing import Literal
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, func, select
+from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
 from extract.postgres_utils import (
@@ -17,6 +17,7 @@ from extract.postgres_utils import (
     validate_extraction_limits,
 )
 from shared.person_constants import EARLIEST_VALID_PERSON_BIRTH_DATE
+from shared.table_reflection import reflected_table
 
 
 PERSON_SOURCE_COLUMNS = (
@@ -55,20 +56,14 @@ def extract_person_postgres(
             return pd.DataFrame(columns=PERSON_SOURCE_COLUMNS)
 
     with read_only_connection(engine) as connection:
-        metadata = MetaData()
-        patient = Table("patient", metadata, schema=source_schema, autoload_with=connection)
-        natperson = Table("natperson", metadata, schema=source_schema, autoload_with=connection)
+        patient = reflected_table(connection, source_schema, "patient")
+        natperson = reflected_table(connection, source_schema, "natperson")
         source_join = patient.join(
             natperson,
             patient.c.persnr == natperson.c.persnr,
         )
         if selection_mode == "missing-in-omop":
-            target_person = Table(
-                "person",
-                metadata,
-                schema=target_schema,
-                autoload_with=connection,
-            )
+            target_person = reflected_table(connection, target_schema, "person")
             source_join = source_join.outerjoin(
                 target_person,
                 target_person.c.person_id == patient.c.persnr,

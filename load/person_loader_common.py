@@ -12,9 +12,11 @@ import tempfile
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import Table, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
+
+from shared.table_reflection import reflected_table
 
 from extract.postgres_utils import read_only_connection
 from validation.person_validation import (
@@ -143,12 +145,20 @@ def load_person_batches(
     report_path: str | Path | None = None,
     reject_invalid: bool = False,
     in_memory_identifier_index: bool = False,
+    connection: Connection | None = None,
 ) -> LoadResult:
-    """Load replayable source batches in one transaction with a bounded working set."""
+    """Load replayable source batches in one transaction with a bounded working set.
+
+    ``connection`` runs this loader inside an externally owned transaction (single-patient
+    write mode): all guards stay on the same code path, but commit/rollback belong to the
+    caller. ``None`` keeps the loader's own transaction, unchanged.
+    """
     validate_person_load_batch_size(batch_size)
     resolved_report_path = None if report_path is None else Path(report_path)
     if in_memory_identifier_index and execute:
         raise ValueError("in-memory PERSON identifier indexing is restricted to dry-runs")
+    if connection is not None and in_memory_identifier_index:
+        raise ValueError("an external transaction connection cannot be inspected in memory")
     if in_memory_identifier_index and resolved_report_path is not None:
         raise ValueError(
             "in-memory PERSON dry-runs cannot write row-level load reports"
@@ -214,7 +224,20 @@ def load_person_batches(
                         newline="",
                     )
                 try:
-                    if execute:
+                    if connection is not None:
+                        table = _reflect_person_table(connection, target_schema)
+                        _validate_target_columns(table)
+                        processed_rows = _process_batches(
+                            connection,
+                            table,
+                            source_batches,
+                            id_index,
+                            counters,
+                            report_file,
+                            batch_size,
+                            execute=execute,
+                        )
+                    elif execute:
                         with engine.begin() as connection:
                             table = _reflect_person_table(connection, target_schema)
                             _validate_target_columns(table)
@@ -441,12 +464,7 @@ def _clean_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _reflect_person_table(connection: Connection, target_schema: str) -> Table:
-    table = Table(
-        "person",
-        MetaData(),
-        schema=target_schema,
-        autoload_with=connection,
-    )
+    table = reflected_table(connection, target_schema, "person")
     missing_target_columns = sorted(REQUIRED_PERSON_COLUMNS - set(table.columns.keys()))
     if missing_target_columns:
         raise ValueError(

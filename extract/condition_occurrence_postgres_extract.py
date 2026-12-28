@@ -257,6 +257,234 @@ def extract_condition_case_windows(
     )
 
 
+def _materialize_keyword(connection: Connection) -> str:
+    """``MATERIALIZED`` pins the person-case CTE to one scan (PostgreSQL 12+ only)."""
+    if connection.dialect.name == "postgresql":
+        return "MATERIALIZED "
+    return ""
+
+
+def _person_id_statement(body: str, ids: list[int]):
+    return text(body).bindparams(bindparam("person_ids", tuple(ids), expanding=True))
+
+
+_CASES_WITH_WINDOWS_SQL = """
+WITH pf AS {materialized}(
+    SELECT fa.fallid, fa.persnr, fa.falltyp, fa.aufndat, fa.entldat
+    FROM {schema}.fall fa
+    WHERE fa.persnr IN :person_ids
+), classifiable AS (
+    SELECT DISTINCT fs.fallid
+    FROM {schema}.fall_status fs
+    WHERE fs.fallstatus IN ({statuses}) AND fs.stornoartid IS NULL
+      AND fs.fallid IN (SELECT fallid FROM pf)
+)
+SELECT pf.fallid AS case_id,
+       pf.persnr AS person_source_id,
+       pf.falltyp AS case_type,
+       (pf.aufndat IS NOT NULL) AS case_start_present,
+       (pf.entldat IS NOT NULL) AS case_end_present,
+       (pf.persnr IS NOT NULL) AS person_present,
+       EXISTS (SELECT 1 FROM {target}.person p WHERE p.person_id = pf.persnr)
+           AS person_in_target,
+       EXISTS (SELECT 1 FROM {target}.visit_occurrence v
+                WHERE v.visit_occurrence_id = pf.fallid) AS visit_in_target,
+       EXISTS (SELECT 1 FROM classifiable c WHERE c.fallid = pf.fallid)
+           AS case_status_classifiable,
+       pf.aufndat AS case_start_at,
+       pf.entldat AS case_end_at
+FROM pf ORDER BY pf.fallid
+"""
+
+_CASES_WITH_OUT_WINDOWS_COLUMNS = (
+    "case_id", "person_source_id", "case_type", "case_start_present", "case_end_present",
+    "person_present", "person_in_target", "visit_in_target", "case_status_classifiable",
+)
+_WINDOWS_COLUMNS = ("case_id", "case_start_at", "case_end_at")
+
+
+def extract_condition_cases_with_windows(
+    connection: Connection,
+    *,
+    source_schema: str,
+    target_schema: str,
+    person_ids: Sequence[int],
+    max_rows: int = DEFAULT_MAX_CASE_ROWS,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """One scan of ``fall`` yielding the case frame AND the CD-D3 timestamp frame.
+
+    Phase 2C restructure of ``extract_condition_cases`` + ``extract_condition_case_windows``:
+    identical columns, identical per-case values, identical ``case_status_classifiable``
+    semantics (``EXISTS`` over the same status/storno condition, now pre-aggregated in a CTE
+    instead of one ``fall_status`` scan per fall row). Still one READ ONLY statement, bounded.
+    """
+    schema = _validate_schema(source_schema)
+    target = _validate_schema(target_schema)
+    ids = [int(value) for value in person_ids]
+    if not ids:
+        return pd.DataFrame(), pd.DataFrame(columns=list(_WINDOWS_COLUMNS))
+    statuses = ", ".join(str(int(value)) for value in CLASSIFIABLE_CASE_STATUSES)
+    statement = _person_id_statement(
+        _CASES_WITH_WINDOWS_SQL.format(
+            materialized=_materialize_keyword(connection),
+            schema=schema, target=target, statuses=statuses,
+        ),
+        ids,
+    )
+    frame = _fetch_bounded(
+        connection, statement, max_rows=max_rows, batch_size=batch_size, label="case"
+    )
+    cases = frame.loc[:, list(_CASES_WITH_OUT_WINDOWS_COLUMNS)]
+    windows = frame.loc[:, list(_WINDOWS_COLUMNS)]
+    return cases, windows
+
+
+_DIAGNOSIS_CLASSIFICATION_SQL = """
+WITH pf AS {materialized}(
+    SELECT fa.fallid
+    FROM {schema}.fall fa
+    WHERE fa.persnr IN :person_ids
+), fds AS {materialized2}(
+    SELECT fd.falldiagnosenid, fd.fallid, fd.diagnoseid, fd.sekdiagnoseid,
+           fd.sekfremddiagid, fd.zuord, fd.hauskatalog,
+           d.diagnr, d.diagtypid, d.diagbez, d.diagkurz
+    FROM {schema}.fall_diagnosen fd
+    JOIN pf ON pf.fallid = fd.fallid
+    JOIN {schema}.diagnosen d ON d.diagnoseid = fd.diagnoseid
+)
+SELECT fds.falldiagnosenid AS diagnosis_key,
+       fds.fallid AS case_id,
+       fds.diagnoseid AS diagnosis_master_id,
+       fds.diagnr AS diagnosis_code,
+       fds.diagtypid AS catalog_version_id,
+       (COALESCE(fds.diagbez, '') <> '') AS description_present,
+       (COALESCE(fds.diagkurz, '') <> '') AS short_text_present,
+       (fds.diagnr LIKE '%*%') AS code_has_star,
+       (fds.diagnr LIKE '%-%') AS code_has_dagger,
+       (fds.diagnr NOT LIKE '%.%') AS code_has_no_dot,
+       (fds.sekdiagnoseid IS NOT NULL) AS secondary_code_present,
+       (COALESCE(fds.sekfremddiagid, '') <> '') AS external_secondary_present,
+       fds.zuord AS assignment_code,
+       fds.hauskatalog AS house_catalog_flag,
+       a.falldiagartid AS classification_key,
+       a.diagartid AS diagnosis_kind_id,
+       a.diagnosistype AS diagnosis_type_code,
+       a.hauptneben AS main_or_secondary,
+       a.feststdatum AS determined_at,
+       a.verdacht AS suspicion_code,
+       a.stornoartid AS cancellation_type_id,
+       (a.todesursache = 'J') AS cause_of_death_flag,
+       (a.gueltig_bis IS NOT NULL) AS validity_closed,
+       (a.oebeneid IS NOT NULL) AS orga_unit_present,
+       EXISTS (SELECT 1 FROM {target}.care_site cs WHERE cs.care_site_id = a.oebeneid)
+           AS orga_unit_in_target,
+       (COALESCE(a.fall_ambuid, 0) <> 0) AS outpatient_case_present,
+       (COALESCE(a.diacosid, 0) <> 0) AS diacos_reference_present,
+       (COALESCE(a.fremddiagid, '') <> '') AS external_code_present,
+       (ft.fallid IS NULL) AS case_reference_missing
+FROM fds
+LEFT JOIN {schema}.fall_diag_arten a ON a.fall_diagnosenid = fds.falldiagnosenid
+LEFT JOIN {schema}.fall ft ON ft.fallid = a.fallid_trans
+ORDER BY fds.falldiagnosenid, a.falldiagartid
+"""
+
+_DIAGNOSIS_BUNDLE_COLUMNS = (
+    "diagnosis_key", "case_id", "diagnosis_master_id", "diagnosis_code",
+    "catalog_version_id", "description_present", "short_text_present", "code_has_star",
+    "code_has_dagger", "code_has_no_dot", "secondary_code_present",
+    "external_secondary_present", "assignment_code", "house_catalog_flag",
+)
+_CLASSIFICATION_BUNDLE_COLUMNS = (
+    "classification_key", "diagnosis_key", "diagnosis_kind_id", "diagnosis_type_code",
+    "main_or_secondary", "determined_at", "suspicion_code", "cancellation_type_id",
+    "cause_of_death_flag", "validity_closed", "orga_unit_present", "orga_unit_in_target",
+    "outpatient_case_present", "diacos_reference_present", "external_code_present",
+    "case_reference_missing",
+)
+
+
+def split_diagnosis_classification_bundle(
+    frame: pd.DataFrame,
+    *,
+    max_diagnosis_rows: int = DEFAULT_MAX_DIAGNOSIS_ROWS,
+    max_classification_rows: int = DEFAULT_MAX_CLASSIFICATION_ROWS,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split the bundle frame back into the two ORIGINAL frames without changing content.
+
+    Every ``fall_diagnosen`` row appears once per its ``fall_diag_arten`` rows (once without
+    classification columns when it has none). The diagnosis frame is exactly the DISTINCT set
+    of the diagnosis columns (the fields are functionally dependent on the primary key
+    ``falldiagnosenid``, so this cannot merge or drop real rows); the classification frame is
+    exactly the rows carrying a classification (the old INNER semantics), sorted by the old
+    ``ORDER BY a.falldiagartid``.
+    """
+    if frame.empty:
+        return (
+            pd.DataFrame(columns=list(_DIAGNOSIS_BUNDLE_COLUMNS)),
+            pd.DataFrame(columns=list(_CLASSIFICATION_BUNDLE_COLUMNS)),
+        )
+    diagnoses = frame.loc[:, list(_DIAGNOSIS_BUNDLE_COLUMNS)].drop_duplicates(
+        subset=["diagnosis_key"], keep="first"
+    ).sort_values("diagnosis_key", kind="mergesort").reset_index(drop=True)
+    classifications = frame[frame["classification_key"].notna()].loc[
+        :, list(_CLASSIFICATION_BUNDLE_COLUMNS)
+    ].sort_values("classification_key", kind="mergesort").reset_index(drop=True)
+    if len(diagnoses) > _validate_positive(max_diagnosis_rows, "max_diagnosis_rows"):
+        raise ValueError("diagnosis extraction exceeded the read-only ceiling")
+    if len(classifications) > _validate_positive(max_classification_rows, "max_classification_rows"):
+        raise ValueError("classification extraction exceeded the read-only ceiling")
+    return diagnoses, classifications
+
+
+def extract_condition_diagnosis_classifications(
+    connection: Connection,
+    *,
+    source_schema: str,
+    target_schema: str,
+    person_ids: Sequence[int],
+    max_diagnosis_rows: int = DEFAULT_MAX_DIAGNOSIS_ROWS,
+    max_classification_rows: int = DEFAULT_MAX_CLASSIFICATION_ROWS,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Phase 2C bundle: diagnoses AND classifications of the persons in ONE statement.
+
+    Replaces the separate ``extract_condition_diagnoses`` + ``extract_condition_classifications``
+    for the single-patient chain: one CTE scan of ``fall`` feeds both result sets. The old
+    extractors stay for the readiness/chain runners. Read-only, bounded, no concept touched.
+    """
+    schema = _validate_schema(source_schema)
+    target = _validate_schema(target_schema)
+    ids = [int(value) for value in person_ids]
+    if not ids:
+        return (
+            pd.DataFrame(),
+            pd.DataFrame(),
+        )
+    materialized = _materialize_keyword(connection)
+    statement = _person_id_statement(
+        _DIAGNOSIS_CLASSIFICATION_SQL.format(
+            materialized=materialized, materialized2=materialized,
+            schema=schema, target=target,
+        ),
+        ids,
+    )
+    cap = _validate_positive(max_diagnosis_rows, "max_diagnosis_rows") + _validate_positive(
+        max_classification_rows, "max_classification_rows"
+    )
+    frame = fetch_dataframe(connection, statement, batch_size=batch_size, row_limit=cap + 1)
+    if len(frame) > cap:
+        raise ValueError(
+            f"diagnosis/classification bundle exceeded the read-only ceiling of {cap} rows; "
+            "narrow the person selection instead of raising the limit"
+        )
+    return split_diagnosis_classification_bundle(
+        frame,
+        max_diagnosis_rows=max_diagnosis_rows,
+        max_classification_rows=max_classification_rows,
+    )
+
+
 def extract_catalog_dictionary(
     connection: Connection,
     *,

@@ -33,11 +33,12 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import Table, select
 from sqlalchemy.engine import Connection, Engine
 
 from extract.postgres_utils import read_only_connection
 from shared.condition_occurrence_mapping import ApprovedConditionConcepts
+from shared.table_reflection import reflected_table
 from shared.vocabulary.concept_lookup import ConceptLookup
 from shared.vocabulary.vocabulary_repository import VocabularyRepository
 from transform.condition_occurrence_transform import OMOP_CONDITION_OCCURRENCE_COLUMNS
@@ -97,11 +98,15 @@ def load_condition_occurrence(
     target_schema: str = "dev_omop",
     execute: bool = False,
     concept_lookup: Any | None = None,
+    connection: Connection | None = None,
 ) -> ConditionOccurrenceLoadResult:
     """Validate candidates and insert only absent IDs in one transaction.
 
     ``approved_concepts`` must come from the signed gate (``resolve_approved_condition_concepts``)
     - the loader never defaults a type concept and never accepts one it cannot tie to a decision.
+    ``connection`` runs this loader inside an externally owned transaction (single-patient
+    write mode): every guard stays on the same code path, but commit/rollback belong to the
+    caller. ``None`` keeps the loader's own transaction, unchanged.
     """
     if not isinstance(approved_concepts, ApprovedConditionConcepts):
         raise ValueError(
@@ -116,6 +121,15 @@ def load_condition_occurrence(
         target_schema=target_schema,
         concept_lookup=concept_lookup,
     )
+
+    if connection is not None:
+        tables = _reflect_target_tables(connection, target_schema)
+        return _process_conditions(
+            connection,
+            *tables,
+            normalized,
+            execute=execute,
+        )
 
     if execute:
         with engine.begin() as connection:
@@ -318,12 +332,7 @@ def _reflect_target_tables(
     connection: Connection,
     target_schema: str,
 ) -> tuple[Table, Table, Table]:
-    condition_table = Table(
-        "condition_occurrence",
-        MetaData(),
-        schema=target_schema,
-        autoload_with=connection,
-    )
+    condition_table = reflected_table(connection, target_schema, "condition_occurrence")
     if set(condition_table.columns.keys()) != set(OMOP_CONDITION_OCCURRENCE_COLUMNS):
         raise ValueError("Target condition_occurrence table must contain exactly 16 OMOP columns")
     if "condition_occurrence_id" not in {
@@ -331,21 +340,11 @@ def _reflect_target_tables(
     }:
         raise ValueError("Target condition_occurrence_id must have a uniqueness constraint")
 
-    person_table = Table(
-        "person",
-        MetaData(),
-        schema=target_schema,
-        autoload_with=connection,
-    )
+    person_table = reflected_table(connection, target_schema, "person")
     if "person_id" not in person_table.columns:
         raise ValueError("Target PERSON table is missing person_id")
 
-    visit_table = Table(
-        "visit_occurrence",
-        MetaData(),
-        schema=target_schema,
-        autoload_with=connection,
-    )
+    visit_table = reflected_table(connection, target_schema, "visit_occurrence")
     if "visit_occurrence_id" not in visit_table.columns or "person_id" not in visit_table.columns:
         raise ValueError(
             "Target VISIT_OCCURRENCE table is missing visit_occurrence_id or person_id"

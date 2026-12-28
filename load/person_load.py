@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from load.person_loader_common import (
     DEFAULT_PERSON_LOAD_BATCH_SIZE,
@@ -24,8 +24,13 @@ def load_person(
     batch_size: int = DEFAULT_PERSON_LOAD_BATCH_SIZE,
     report_path: str | Path | None = None,
     in_memory_identifier_index: bool = False,
+    connection: Connection | None = None,
 ) -> LoadResult:
-    """Validate a PERSON DataFrame and process it in bounded batches."""
+    """Validate a PERSON DataFrame and process it in bounded batches.
+
+    ``connection`` runs the load inside an externally owned transaction (single-patient write
+    mode); ``None`` keeps the loader's own transaction, unchanged.
+    """
     validate_person_load_batch_size(batch_size)
     try:
         validate_person_input_columns(person.columns, "PERSON data")
@@ -47,4 +52,5 @@ def load_person(
         report_path=Path(report_path) if report_path is not None else None,
         reject_invalid=True,
         in_memory_identifier_index=in_memory_identifier_index,
+        connection=connection,
     )

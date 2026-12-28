@@ -5,7 +5,7 @@ from numbers import Integral
 from typing import Literal
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from extract.postgres_utils import (
@@ -15,6 +15,7 @@ from extract.postgres_utils import (
     read_only_connection,
     validate_extraction_limits,
 )
+from shared.table_reflection import reflected_table
 from transform.visit_occurrence_transform import is_omop_integer
 
 
@@ -47,14 +48,8 @@ def extract_visit_occurrence_postgres(
             raise ValueError("visit_ids must fit the signed 32-bit integer range")
 
     with read_only_connection(engine) as connection:
-        metadata = MetaData()
-        fall = Table("fall", metadata, schema=source_schema, autoload_with=connection)
-        fall_status = Table(
-            "fall_status",
-            metadata,
-            schema=source_schema,
-            autoload_with=connection,
-        )
+        fall = reflected_table(connection, source_schema, "fall")
+        fall_status = reflected_table(connection, source_schema, "fall_status")
         fall_statement = (
             select(
                 fall.c.fallid,

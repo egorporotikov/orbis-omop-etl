@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from numbers import Integral
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from extract.postgres_utils import (
@@ -18,6 +18,7 @@ from extract.postgres_utils import (
     read_only_connection,
     validate_extraction_limits,
 )
+from shared.table_reflection import reflected_table
 from transform.visit_occurrence_transform import is_omop_integer, parse_integer
 
 
@@ -65,10 +66,7 @@ def extract_case_attendance_units(
     batches: list[pd.DataFrame] = []
     remaining = max_attendance_rows + 1
     with read_only_connection(engine) as connection:
-        metadata = MetaData()
-        attendance = Table(
-            "fall_aufenthalt", metadata, schema=source_schema, autoload_with=connection
-        )
+        attendance = reflected_table(connection, source_schema, "fall_aufenthalt")
         for start in range(0, len(validated_ids), batch_size):
             id_batch = validated_ids[start : start + batch_size]
             statement = (
@@ -132,10 +130,7 @@ def fetch_care_site_reference_ids(
 
     found: set[int] = set()
     with read_only_connection(engine) as connection:
-        metadata = MetaData()
-        care_site = Table(
-            "care_site", metadata, schema=target_schema, autoload_with=connection
-        )
+        care_site = reflected_table(connection, target_schema, "care_site")
         for start in range(0, len(candidates), batch_size):
             id_batch = candidates[start : start + batch_size]
             statement = select(care_site.c.care_site_id.label("care_site_id")).where(

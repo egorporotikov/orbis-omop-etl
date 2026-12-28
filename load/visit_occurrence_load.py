@@ -6,10 +6,11 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import Table, select
 from sqlalchemy.engine import Connection, Engine
 
 from extract.postgres_utils import read_only_connection
+from shared.table_reflection import reflected_table
 from shared.vocabulary.concept_lookup import ConceptLookup
 from shared.vocabulary.vocabulary_repository import VocabularyRepository
 from transform.visit_occurrence_transform import (
@@ -63,10 +64,27 @@ def load_visit_occurrence(
     *,
     target_schema: str = "dev_omop",
     execute: bool = False,
+    connection: Connection | None = None,
 ) -> VisitLoadResult:
-    """Validate visits, check references, and insert new IDs in one transaction."""
+    """Validate visits, check references, and insert new IDs in one transaction.
+
+    ``connection`` runs this loader inside an externally owned transaction (single-patient
+    write mode): every guard below stays on the same code path, but commit/rollback belong to
+    the caller. ``None`` keeps the loader's own transaction, unchanged.
+    """
     normalized = _normalize_visit_dataframe(visits)
     _validate_vocabulary_concepts(engine, normalized, target_schema)
+
+    if connection is not None:
+        table, person_table = _reflect_target_tables(connection, target_schema)
+        return _process_visits(
+            connection,
+            table,
+            person_table,
+            normalized,
+            target_schema=target_schema,
+            execute=execute,
+        )
 
     if execute:
         with engine.begin() as connection:
@@ -240,24 +258,14 @@ def _reflect_target_tables(
     connection: Connection,
     target_schema: str,
 ) -> tuple[Table, Table]:
-    visit_table = Table(
-        "visit_occurrence",
-        MetaData(),
-        schema=target_schema,
-        autoload_with=connection,
-    )
+    visit_table = reflected_table(connection, target_schema, "visit_occurrence")
     if set(visit_table.columns.keys()) != set(OMOP_VISIT_OCCURRENCE_COLUMNS):
         raise ValueError("Target visit_occurrence table must contain exactly 17 OMOP columns")
     primary_key_columns = {column.name for column in visit_table.primary_key.columns}
     if "visit_occurrence_id" not in primary_key_columns:
         raise ValueError("Target visit_occurrence_id must have a uniqueness constraint")
 
-    person_table = Table(
-        "person",
-        MetaData(),
-        schema=target_schema,
-        autoload_with=connection,
-    )
+    person_table = reflected_table(connection, target_schema, "person")
     if "person_id" not in person_table.columns:
         raise ValueError("Target PERSON table is missing person_id")
     return visit_table, person_table
@@ -287,12 +295,7 @@ def _process_visits(
         }
     )
     if care_site_ids:
-        care_site_table = Table(
-            "care_site",
-            MetaData(),
-            schema=target_schema,
-            autoload_with=connection,
-        )
+        care_site_table = reflected_table(connection, target_schema, "care_site")
         if "care_site_id" not in care_site_table.columns:
             raise ValueError("Target CARE_SITE table is missing care_site_id")
         missing_care_sites = set(care_site_ids) - _find_ids(

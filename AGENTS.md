@@ -11,12 +11,13 @@ top-level (`config`, `shared`, `extract`, `transform`, `validation`, `load`, `re
 
 ## Commands
 
-PowerShell, repo `.venv` (Python 3.14). Continuation is a backtick, not `&&`.
+PowerShell, repo `.venv` (Python 3.14.10 — plain `python` must resolve to it; else call
+`.venv\Scripts\python.exe`). Continuation is a backtick, not `&&`.
 
 ```powershell
 python -m pip install -r requirements-dev.txt        # requirements-dev.txt pulls in requirements.txt
-python -m pytest tests                               # 716 passed, 11 skipped (as of 23.12.2026)
-python -m unittest discover -s tests                 # Ran 716, OK (never sees the 11 postgres_integration tests, which pytest skips)
+python -m pytest tests                               # 790 passed, 15 skipped (11 PERSON + 4 single-patient PG tests, opt-in; re-verified 28.12.2026)
+python -m unittest discover -s tests                 # Ran 790, OK (function-form opt-in PG suites are invisible to unittest by design)
 python -m pytest tests\test_visit_detail_pipeline.py -v
 python -m unittest tests.test_visit_detail_pipeline -v
 python -m pytest tests -k dagger -v                  # one test by keyword
@@ -29,7 +30,7 @@ python run_all_postgres_etl.py --row-limit 5                    # 3 pipelines, o
 python run_all_postgres_etl.py --row-limit 5 --mapping-mode approved   # VISIT_DETAIL resolves 9201/32817 from the signed registry; still cannot write
 python run_single_patient_end_to_end.py --candidate-scan-limit 5 `
   --care-site-rule station_then_department                      # one record through the whole chain
-python run_single_patient_omop_load.py --person-id 478695       # 5-table single-patient dry-run; no --execute exists, cannot write
+python run_single_patient_omop_load.py --person-id 478695       # 5-table single-patient dry-run (default; the paired --execute --authorize-single-patient-omop-load write mode exists but has never run against dev_omop and needs the owner's named per-patient authorization)
 python run_visit_occurrence_postgres_etl.py --mapping-shadow --row-limit 50
 python run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 5
 python run_vocabulary_validation.py                             # --schema optional
@@ -44,6 +45,10 @@ python run_condition_occurrence_single_load.py --classification-key 15135   # dr
 python run_condition_icd_version_comparison.py                        # read-only, aggregates only, cannot write
 python run_condition_icd_version_comparison.py --versions 39,40,41,42 --report-csv data/output\icd_version_comparison.csv
 python run_cross_table_validation.py --row-limit 50               # PERSON<->VISIT refs + OMOP vocabulary
+python validate_single_patient_omop.py --person-id <id>         # read-only post-load validation, one patient,
+                                                                # exit 0 aligned / 2 attention / 1 error
+python run_multi_patient_omop_benchmark.py --limit 10          # read-only multi-patient benchmark (cap 1000),
+                                                                # deterministic cohort, aggregate-only, exit 0
 ```
 
 - Always `python -m pytest` / `python -m unittest`. Bare `pytest` cannot import the top-level
@@ -65,12 +70,23 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
 - **Aggregate runs never write.** In every postgres runner the INSERT is reachable only from the
   single-record branch. Writes need `--execute` AND `--authorize-single-patient-load` /
   `--authorize-single-visit-load` / `--authorize-single-visit-detail-load` /
-  `--authorize-single-condition-load`, exactly one explicit
+  `--authorize-single-condition-load` / `--authorize-single-patient-omop-load`, exactly one explicit
   `--person-id` / `--visit-id` / `--visit-detail-id` (`--classification-key` for CONDITION, whose
   single-load runner has no `--row-limit` at all), and `--row-limit 1` where that flag exists. PERSON additionally needs
   `--selection-mode missing-in-omop`; VISIT refuses `--selection-mode all` with `--visit-id`. The
   single-record path hard-codes `row_limit=1` and aborts unless exactly one valid, non-rejected source
   row remains. Review the aggregate dry-run first. Never relax these guards.
+- `run_single_patient_omop_load.py --execute --authorize-single-patient-omop-load` (built
+  28.12.2026, synthetic-SQLite verification only, never executed against `dev_omop`) is the one
+  CHAINED write path: it needs both flags as a pair (checked before any DB contact), one `--person-id`,
+  then writes all `load_ready` rows parent-first in ONE transaction behind
+  `pg_advisory_xact_lock(202612230, person_id)`, with target ids re-read fresh in-transaction.
+  It never bulk-loads, never UPDATEs/DELETEs/MERGEs. The work set stays read-phase-classified,
+  but PARENT EXISTENCE is re-judged on the fresh in-transaction view after each parent stage:
+  a person/visit this transaction inserted earlier promotes its own children in the same run
+  (own uncommitted inserts are visible on the same connection; the loaders re-check parents
+  there anyway), while every other gate - approval, title gate, CD-D5, dates, CD-D13 - re-runs
+  unchanged and keeps blocking. Any conflict raises and rolls the whole patient back.
 - `run_person_load.py` is a separate write path: `--execute` alone inserts a PERSON CSV (default
   `data/output/person.csv`) into the target schema with **no** per-record authorization flag.
   Never use `--execute` with it against the datalake.
@@ -82,8 +98,19 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
 - New read paths use `extract/postgres_utils.read_only_connection` (`SET TRANSACTION READ ONLY`
   plus the connection-local planner hint `SET LOCAL cursor_tuple_fraction = 1.0` — bounded
   results are always fully fetched, so the default server-cursor plan is ~10x slower) plus
-  `fetch_dataframe` with `--row-limit` (`DEFAULT_POSTGRES_ROW_LIMIT = 50`). Reflection is
-  cached per `VocabularyRepository` — never add per-call `autoload_with` reflection back.
+  `fetch_dataframe` with `--row-limit` (`DEFAULT_POSTGRES_ROW_LIMIT = 50`). Reflection goes
+  through `shared/table_reflection.reflected_table` (cache keyed per Engine + schema + table,
+  weak-keyed, no cross-engine/global entries, failed reflections never cached) and per
+  `VocabularyRepository` — never add per-call `autoload_with` reflection back. Phase 2A
+  (28.12.2026): `read_only_scope(engine)` wraps a whole patient's reads in ONE explicitly
+  rolled-back READ ONLY transaction (thread-local, same-engine reuse only, a second engine's
+  scope raises); only the benchmark opens it — the WRITE path must never reference
+  `read_only_scope` (guard test), and without a scope `read_only_connection` keeps its exact
+  per-call-transaction behaviour.
+  `fetch_dataframe` executes through a `stream_results` server-side cursor and that option stays on
+  the connection — on PostgreSQL an INSERT later on the SAME connection dies with `DECLARE CURSOR
+  FOR INSERT`; the single-patient write path's fresh-view reads therefore use plain
+  `connection.execute` (patient-scoped, small), never `fetch_dataframe`.
 - The source datalake has no index on `orbis.fall.persnr` or `orbis.fall_diag_arten.fall_diagnosenid`
   (multi-million-row scans). Adding DDL is out of scope — DBA recommendation only.
 - Aggregate-only output is policy: no patient identifiers, source codes or row values in logs,
@@ -92,7 +119,11 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
 - 11 opt-in PostgreSQL integration tests live in `tests/test_person_csv_loader_postgres.py`, marked
   `postgres_integration`. They skip unless BOTH `PERSON_LOADER_POSTGRES_INTEGRATION=1` and
   `PERSON_LOADER_TEST_DATABASE_URL` are set, and they create/drop a random `person_loader_test_<id>`
-  schema. Never point that URL at a real database.
+  schema. Never point that URL at a real database. 4 more live in
+  `tests/test_single_patient_omop_write_postgres.py` (same pattern): they skip unless BOTH
+  `SINGLE_PATIENT_WRITE_POSTGRES_INTEGRATION=1` and `SINGLE_PATIENT_WRITE_TEST_DATABASE_URL` are
+  set, create/drop a random `sp_write_test_<id>` schema (refuses `orbis`/`dev_omop`), and were
+  green on PostgreSQL 17.4 in an isolated throwaway container — never against the datalake.
 
 Name traps: `run_person_etl.py` exports source-schema metadata — it is not the PERSON ETL;
 `run_person_load.py` loads a PERSON *CSV*; `run_all_postgres_etl.py` is a read-only readiness check
@@ -184,13 +215,56 @@ absent on a fresh clone; tests do not depend on them.
   `transform/visit_occurrence_care_site.py` and `transform_visit_occurrence(...,
    care_site_assignments=...)`; without assignments every visit keeps `_care_site_state =
    case_units_not_extracted` and a null `care_site_id`.
-- `run_single_patient_omop_load.py` (Option B, 23.12.2026) is the FIVE-TABLE single-patient
-  dry-run: one `--person-id`, parent-first PERSON -> VISIT_OCCURRENCE -> VISIT_DETAIL ->
+- `run_single_patient_omop_load.py` (Option B, 23.12.2026; write mode 28.12.2026) is the FIVE-TABLE
+  single-patient runner: one `--person-id`, parent-first PERSON -> VISIT_OCCURRENCE -> VISIT_DETAIL ->
   CONDITION_OCCURRENCE with CARE_SITE reference-only; every candidate lands in exactly one of
-  `already_in_target / load_ready / pending / excluded / invalid`; a missing parent is `pending`,
-  never "stored"; reuse of the shared pipelines is mandatory (no second mapping engine, no
-  loader import, no `--execute`). The future write mode exists only as
-  `docs/single_patient_omop_load_write_plan.md` (per-patient transaction + named authorization).
+  `already_in_target / load_ready / pending / excluded / invalid`; a parent absent at read time is
+  `pending`, never "stored", and is only satisfied by the fresh in-transaction view; reuse of the
+  shared pipelines is mandatory (no second mapping engine, no CSV loader, no bulk, no
+  UPDATE/DELETE/MERGE — guard-scanned). Dry-run is the default and cannot write; the write mode
+  (plan `docs/single_patient_omop_load_write_plan.md`, implemented) runs ONE transaction per patient
+  through the four guarded loaders via their optional `connection=` adapter argument (loaders
+  without it behave exactly as before), takes the patient advisory lock first, re-reads target ids
+  in-transaction, refreshes that view and re-derives the remaining work after each parent-stage
+  insert (same-transaction parent promotion — only parent existence is re-judged, every other gate
+  re-runs unchanged), re-runs CD-D13 with the fresh ids (grandfathering), projects condition frames
+  to the 16-column contract, and reports `committed / noop / refused / rolled_back` aggregate-only.
+   Bucket truth: a CD-D13 grandfathered candidate whose own id is already in the target counts as
+   `already_in_target`, not `excluded` — the grandfathering view stays in the CD-D13 DQ counters.
+   Phase 2B read-path reuse (behaviour-identical, guard-tested): one dry-run invocation resolves
+   CS-D9 once (run-local `run_state` dict, never a module global) and accepts an optional
+   `condition_concepts` DI parameter (the benchmark resolves the approval gate once per run);
+   without that parameter the condition stage re-verifies exactly as before, and the write path
+   never passes it (guard test on the write source).
+  Tests: `tests/test_single_patient_omop_write.py` (12, deliberately FILE-backed SQLite —
+  `sqlite:///:memory:` silently rolls the outer transaction back when a nested connection closes)
+  and `tests/test_load_connection_adapter.py` (7); fixtures in `tests/single_patient_harness.py`
+  (not `test_*`-named so both runners import it).
+- `validate_single_patient_omop.py` (post-load validation, 28.12.2026) checks ONE patient source->target
+  read-only through the same pipelines; logic lives in `validation/single_patient_omop_validation.py`.
+  The blocked list also uses a DEDUP-FREE validator view: a pending/rejected row inside the target is a
+  violation even when CD-D13 grandfathering now explains the group; `extra_in_target` means unknown
+  provenance only (a planted candidate row is a violation/group finding, never "extra"). Exit
+  0 aligned / 2 attention / 1 error; no write SQL or --execute flag (guard-scanned). Tests:
+  `tests/test_single_patient_omop_validation.py` (14).
+- `run_multi_patient_omop_benchmark.py` (28.12.2026) benchmarks the UNCHANGED dry-run over up to
+  `MAX_BENCHMARK_PATIENTS = 1000` patients. Cohort is deterministic and eligibility-gated
+  (`ORDER BY person_id LIMIT n` over patients already in target person with a completed case);
+  patient-independent gate inputs are resolved once per run and injected via the existing DI
+  parameters — behaviour identical, ~41 s/patient instead of minutes. Phase 2A added one
+  `read_only_scope` per patient plus the per-engine reflection cache, Phase 2B the once-per-run
+  CS-D9 resolution and the once-per-run `condition_concepts` DI (resolved once in
+  `build_shared_services`); Phase 2C bundled the condition stage's four source queries into two
+  CTE statements (`extract_condition_cases_with_windows`,
+  `extract_condition_diagnosis_classifications` — one MATERIALIZED fall scan each, old four
+  extractors untouched for chain/readiness); measured 41.1 -> 29.5 -> 27.7 -> 24.0 s mean
+  across the same 10-patient cohort with EXACTLY identical bucket counters at every step
+  (6403 -> 1995
+  statements; 734 business SELECTs unchanged). Aggregate-only logs, no
+  write surface, `--limit` hard-capped (never raise it without a new owner decision). Measured
+  2/10/50 all green in `docs/multi_patient_benchmark.md`. Tests: `tests/test_multi_patient_benchmark.py` (8),
+  `tests/test_phase2b_care_site_and_concept_reuse.py` (7),
+  `tests/test_condition_bundle_extract_phase2c.py` (6).
 - `--mapping-mode` defaults differ per runner and are load-bearing:
   `run_visit_occurrence_postgres_etl.py` -> **approved** (`resolve_visit_mapping_mode(None)`),
   `run_visit_detail_postgres_etl.py`, `run_all_postgres_etl.py` and `run_single_patient_end_to_end.py`

@@ -2996,3 +2996,89 @@ CONDITION_OCCURRENCE in one run - `run_single_patient_omop_load.py --person-id <
 * **Tests:** 9 synthetic SQLite end-to-end tests in `tests/test_single_patient_omop_load.py`
   (five-table classification, missing-parent semantics, id reuse, gate refusal, care-site
   reference-only, write-path guards). Suite: **716 passed / 11 skipped**, unittest discover OK.
+
+## Single-patient OMOP write mode implemented - one transaction per patient (2026-12-28)
+
+* **What was built:** the write plan `docs/single_patient_omop_load_write_plan.md` is now
+  implemented in `run_single_patient_omop_load.py`. One authorized `--person-id` writes every
+  `load_ready` row parent-first (PERSON -> VISIT_OCCURRENCE -> VISIT_DETAIL ->
+  CONDITION_OCCURRENCE) in EXACTLY one transaction; CARE_SITE stays reference-only. Existing
+  guarded loaders, transformers and mappings are reused; no second mapping engine, no bulk,
+  no UPDATE/DELETE/MERGE, and the single-record runners are unchanged.
+* **Loader transaction adapters:** `load_visit_occurrence`, `load_visit_detail`,
+  `load_condition_occurrence`, `load_person_batches` (and `load_person`) accept an optional
+  `connection`. With it, every guard and insert runs on the caller's connection and the caller
+  owns commit/rollback; without it the behaviour is byte-identical to before. Verified by
+  `tests/test_load_connection_adapter.py` (7 tests: external insert vanishes on outer rollback,
+  existing-id conflict is counted not overwritten, parent guard still fires externally, dry-run
+  never writes on an external connection).
+* **Write-path guards:** `--execute` and `--authorize-single-patient-omop-load` are mandatory
+  as a pair and are checked before any database contact (a lone flag raises before an engine
+  exists). In the transaction the patient lock `pg_advisory_xact_lock(202612230, person_id)`
+  is taken first - it serializes parallel runs on the same patient chain (no-op on non-
+  PostgreSQL; tests inject a fake lock). Target ids are then re-read FRESH inside the
+  transaction; own-id already present means skip (idempotent resume), a loader conflict or a
+  missing parent raises and rolls the whole patient back. The work set only ever contains rows
+  the read phase classified `load_ready`, but PARENT EXISTENCE is re-judged on that fresh view
+  after each parent stage: a person or visit this transaction inserted earlier promotes its own
+  children inside the SAME run (own uncommitted inserts are visible on the shared connection in
+  PostgreSQL and SQLite alike, and the loaders re-check parent existence there anyway - the
+  runner-side filter is a pre-filter, the loader is the gate). Every other gate - approval,
+  title gate, CD-D5, dates, CD-D13 - re-runs unchanged on every rebuild and keeps blocking.
+  CD-D13 re-runs with the fresh target ids so grandfathering stays correct; condition work
+  frames are projected onto the installed 16-column contract. Statuses: `committed / noop /
+  refused / rolled_back`; logs stay aggregate and ID-free.
+* **CD-D13 bucket honesty (2026-12-28):** a candidate row whose OWN primary key already sits in
+  the target is bucketed `already_in_target` even when CD-D13 excluded its whole group as
+  grandfathered - the loaded row of a grandfathered group is a row already in the target, not a
+  missing candidate. This is reporting only: the grandfathering view keeps counting in the CD-D13
+  DQ line (`grandfathered`), and the write path never re-inserts such a group; the dry-run
+  previously reported `already_in_target=0` for exactly these groups, which read as if the
+  loaded group had vanished.
+* **Tests:** `tests/test_single_patient_omop_write.py` (12 tests, file-backed SQLite on
+  purpose: in-memory `sqlite:///:memory:` silently rolls the outer transaction back when a
+  nested connection closes, which would mask false positives) covers success, parent-first
+  order via hook spy, whole-patient rollback, stale-view ID conflict rollback, idempotent
+  rerun as `noop` with grandfathering, same-transaction parent promotion (a fresh patient's
+  whole chain lands in ONE authorized run; the CD-D13 winner is stored once, the loser never),
+  promotion that does not lift a concept gate (the ambiguous code stays pending after its parent
+  is promoted), honest `already_in_target` counting of a grandfathered group, read-phase failure
+  -> `refused` with zero writes, lock-first and blocked-lock rollback, the authorization pair,
+  and dry-run-writes-nothing. Shared fixtures live in `tests/single_patient_harness.py`
+  (deliberately not `test_*`-named). Guard tests in the dry-run file now assert the exact flag
+  set including the write pair, forbid bulk flags and any INSERT/UPDATE/DELETE/MERGE/ON
+  CONFLICT/CSV-loader reference in the runner, and require every `execute=True` to be bound to
+  an external connection.
+* **PostgreSQL proof suite (2026-12-28):** `tests/test_single_patient_omop_write_postgres.py` -
+  4 opt-in tests (skip unless `SINGLE_PATIENT_WRITE_POSTGRES_INTEGRATION=1` AND
+  `SINGLE_PATIENT_WRITE_TEST_DATABASE_URL`; random `sp_write_test_<id>` schema, `orbis`/`dev_omop`
+  refused) proven green on a real PostgreSQL 17.4 in an isolated throwaway container, never against
+  the datalake: (1) one transaction on an EMPTY target promotes parents - person, visit, visit_detail
+  and the CD-D13 winner condition all commit in ONE run; (2) a forced failure at the last CONDITION
+  stage rolls the WHOLE patient back, detail rows included, pre-existing rows untouched; (3) a real
+  `pg_advisory_xact_lock` held by a second connection demonstrably blocks the writer until commit;
+  (4) grandfathered groups bucket honestly and only approved, load-ready rows load (ambiguous code
+  never). Fixing these tests surfaced a real hazard: `fetch_dataframe` leaves `stream_results` on
+  the connection, so `_fetch_target_ids` now reads the fresh in-transaction view with plain
+  `connection.execute` instead (a later INSERT on a streamed connection dies as
+  `DECLARE CURSOR FOR INSERT` on PostgreSQL).
+* **Expected first real import (measured read-only, aggregate-only):** the write path's own
+  classification re-applied on a fresh in-transaction view predicts `person=0 visit_occurrence=2
+  visit_detail=12 (5 + 7 promoted) condition_occurrence=4 (2 + 2 promoted) total=18` for the
+  pending candidate patient - one of its three `parent_visit_absent_cd_d8` conditions keeps its
+  parent absent and stays pending (its parent is not one of the two insertable visits), so the
+  earlier estimate of 19 overcounts by one.
+* **Post-load validator:** `validate_single_patient_omop.py` (logic in
+  `validation/single_patient_omop_validation.py`) re-runs the SAME read phase, compares installed
+  rows (IDs/relationships, dates, concepts, CARE_SITE references, CD-D13 groups, pending/excluded
+  reasons) and separates missing / additional / deviating rows. Two validator-only rules: the
+  blocked list ALSO comes from a dedup-free view (a validator-pending row in the target is a
+  violation even when grandfathering now explains the group), and `extra_in_target` means unknown
+  provenance only. Read-only by construction (guard-tested), exit 0/2/1.
+* **Verification state:** suite **752 passed / 15 skipped** and `unittest discover` Ran 752 OK, plus
+  the 4 PostgreSQL proofs green on 17.4 (28.12.2026). The first authorized single-patient import was
+  subsequently COMMITTED (person 0, visit_occurrence 2, visit_detail 12, condition_occurrence 4 new
+  rows) and validated read-only by `validate_single_patient_omop.py` - all 18 new rows clean
+  (missing=0, extra=0, deviating=0, dedup clean, care-site references complete); the two remaining
+  findings are value deviations in PRE-EXISTING rows (the historic person row and one legacy visit
+  reference), honestly reported as `attention` rather than waved through.

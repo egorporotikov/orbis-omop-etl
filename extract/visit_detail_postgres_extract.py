@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from extract.postgres_utils import (
@@ -13,6 +13,7 @@ from extract.postgres_utils import (
     read_only_connection,
     validate_extraction_limits,
 )
+from shared.table_reflection import reflected_table
 
 
 VISIT_DETAIL_EXTRACT_COLUMNS = (
@@ -57,12 +58,7 @@ def extract_visit_detail_postgres(
         return pd.DataFrame(columns=VISIT_DETAIL_EXTRACT_COLUMNS)
 
     with read_only_connection(engine) as connection:
-        fall_aufenthalt = Table(
-            "fall_aufenthalt",
-            MetaData(),
-            schema=source_schema,
-            autoload_with=connection,
-        )
+        fall_aufenthalt = reflected_table(connection, source_schema, "fall_aufenthalt")
         conditions = [
             fall_aufenthalt.c.movementtype == 157114,
             fall_aufenthalt.c.staytypeid == 11,

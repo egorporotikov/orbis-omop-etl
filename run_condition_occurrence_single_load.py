@@ -38,11 +38,9 @@ from config.settings import load_settings
 from extract.condition_occurrence_postgres_extract import (
     catalog_version_years_from_dictionary,
     extract_catalog_dictionary,
-    extract_condition_case_windows,
-    extract_condition_cases,
-    extract_condition_classifications,
+    extract_condition_cases_with_windows,
     extract_condition_code_title_states,
-    extract_condition_diagnoses,
+    extract_condition_diagnosis_classifications,
     require_source_tables,
 )
 from extract.postgres_utils import (
@@ -161,29 +159,20 @@ def _extract_person_frames(
     with read_only_connection(engine) as connection:
         require_source_tables(connection, source_schema, target_schema)
         person_ids = [int(person_id)]
-        cases = extract_condition_cases(
+        # Phase 2C: two CTE statements replace four per-frame fall scans. Both statements
+        # return the same columns, rows and NULL semantics as the four original extractors
+        # (equivalence proven on the real schemas, docs/performance_profiling_phase1.md).
+        cases, windows = extract_condition_cases_with_windows(
             connection,
             source_schema=source_schema,
             target_schema=target_schema,
             person_ids=person_ids,
             batch_size=batch_size,
         )
-        diagnoses = extract_condition_diagnoses(
-            connection,
-            source_schema=source_schema,
-            person_ids=person_ids,
-            batch_size=batch_size,
-        )
-        classifications = extract_condition_classifications(
+        diagnoses, classifications = extract_condition_diagnosis_classifications(
             connection,
             source_schema=source_schema,
             target_schema=target_schema,
-            person_ids=person_ids,
-            batch_size=batch_size,
-        )
-        windows = extract_condition_case_windows(
-            connection,
-            source_schema=source_schema,
             person_ids=person_ids,
             batch_size=batch_size,
         )

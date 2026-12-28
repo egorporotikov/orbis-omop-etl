@@ -596,12 +596,13 @@ def _installed_concept_class(concept_id: int, concept: Any, concept_lookup: Any)
         raise ValueError(
             f"{CONDITION_TYPE_CONCEPT_ROLE}: concept class cannot be verified without the installed concept table"
         )
-    from sqlalchemy import MetaData, Table, select
+    from sqlalchemy import select
 
     from extract.postgres_utils import read_only_connection
+    from shared.table_reflection import reflected_table
 
     with read_only_connection(engine) as connection:
-        concept_table = Table("concept", MetaData(), schema=schema, autoload_with=connection)
+        concept_table = reflected_table(connection, schema, "concept")
         row = connection.execute(
             select(concept_table.c.concept_class_id).where(
                 concept_table.c.concept_id == int(concept_id)

@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Sequence
 
 import pandas as pd
-from sqlalchemy import MetaData, Table, select, text, union
+from sqlalchemy import select, text, union
 from sqlalchemy.engine import Engine
 
 from extract.postgres_utils import (
@@ -13,6 +13,7 @@ from extract.postgres_utils import (
     read_only_connection,
     validate_extraction_limits,
 )
+from shared.table_reflection import reflected_table
 
 
 ORGA_UNIT_COLUMNS = (
@@ -72,18 +73,8 @@ def extract_orbis_orga_units(
     key_columns = [CARE_SITE_LEVEL_COLUMNS[level] for level in selected_levels]
 
     with read_only_connection(engine) as connection:
-        fall_aufenthalt = Table(
-            "fall_aufenthalt",
-            MetaData(),
-            schema=source_schema,
-            autoload_with=connection,
-        )
-        orgaebene = Table(
-            "orgaebene",
-            MetaData(),
-            schema=source_schema,
-            autoload_with=connection,
-        )
+        fall_aufenthalt = reflected_table(connection, source_schema, "fall_aufenthalt")
+        orgaebene = reflected_table(connection, source_schema, "orgaebene")
         selects = [
             select(fall_aufenthalt.c[key_column].label("value"))
             .select_from(fall_aufenthalt)
@@ -133,12 +124,7 @@ def extract_target_care_sites(
 
     frames: list[pd.DataFrame] = []
     with read_only_connection(engine) as connection:
-        care_site = Table(
-            "care_site",
-            MetaData(),
-            schema=target_schema,
-            autoload_with=connection,
-        )
+        care_site = reflected_table(connection, target_schema, "care_site")
         for offset in range(0, len(identifiers), CARE_SITE_ID_QUERY_CHUNK_SIZE):
             batch = identifiers[offset : offset + CARE_SITE_ID_QUERY_CHUNK_SIZE]
             statement = (
