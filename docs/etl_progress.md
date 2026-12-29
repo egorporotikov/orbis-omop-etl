@@ -1867,11 +1867,46 @@ Referenzprüfung) und CONDITION_OCCURRENCE in einem Lauf vorzubereiten -
   Regression **790 passed / 15 skipped**, `unittest discover` OK; die
   PostgreSQL-Schreibsuite plus Adapter-Tests erneut grün auf echtem PostgreSQL 17.4
   (11 passed). Gegen `dev_omop` wurde nichts geschrieben; keine Mapping-Änderung;
-  keine Commits/Pushes.
+   keine Commits/Pushes.
+
+## CONDITION-Mapping-Qualitätsanalyse: die 2020 Pending nach Ursachen, Simulation realer Promotion (Stand 28.12.2026, achtundvierzigster Schritt)
+
+* **Auftrag und Werkzeug:** rein lesende Ursachenanalyse der 2020 Pending-Diagnosen der
+  50-Patienten-Benchmark-Kohorte mit dem neuen Runner `run_condition_mapping_quality_analysis.py`
+  (kein `--execute`, keine Autorisierung, kein Loader-Import — quellgeprüfte Wächtertests;
+  nutzt `read_only_scope` wie der Benchmark). Klassifikation ausschließlich über den
+  `_dq_reason` des Validators (das erste stoppende Gate; CD-D8 läuft zuletzt), Zähler
+  patientenweise gegen den Dry-Run-Report nachgerechnet (Drift 0), Exit 0 nur bei
+  Partitionssumme + 0 Audit-Verletzungen + 0 Drift.
+* **Ergebnis (Dossier `docs/condition_mapping_quality_50_patients.md`):** die Pending zerfallen
+  disjunkt in 1732 Parent-absent (85,7 %), 199 CD-D5 und 89 Titel-Gate; keine Zeile wegen
+  Approval-Gate, Dedup-Konflikt oder Datums-Wache. Die Eltern der 1732 liegen zu 1067 in diesem
+  Lauf als `load_ready`-Visits (vom bestehenden Parent-first-Schreibpfad in eigener
+  Transaktion befriedigbar), zu 81 in abgeschlossenen, aber unklassifizierten Fällen und zu 584
+  außerhalb des Vollfall-Scopes. Die In-Memory-Simulation exakt des Promotion-Mechanismus
+  (`_rebase_case_target_flags` + reale Transform/CD-D13/Validator-Kette) hebt 1067 auf
+  `load_ready`, die restlichen 953 Pending bleiben aus denselben Gates — geschlossen
+  (1067 + 665 = 1732). Echtes Mapping-Gap sind nur die 288 Nicht-Parent-Zeilen (134 an
+  bestätigungslosen Versionen, darunter der Versions-23-Cluster; 89 Titel-Gate-Halte; 67
+  mehrdeutige, 4 Maps-to-fehlende, 2 fehlende Codes, davon unabhängig von Versionen, Beispiel
+  `M51.1` in 43); alle 288 haben zusätzlich einen fehlenden Elternbesuch.
+* **Excluded-Audit (3651):** 2779 CD-D13-superseded, 397 CD-D4, 330 DUP-Parent, 85 CD-D5,
+  26 Titel-Gate, 34 CD-D3; Gruppen-Audit gegen `apply_cd_d13_selection` mit **0 Verletzungen**
+  (5671 Kandidaten, 0 Konflikte; 185 vollständig stornierte Gruppen sind entscheidungsfrei per
+  Design und werden separat gezählt). Ein erster Audit-Entwurf meldete 185 Schein-Verletzungen
+  und 237 Schein-Grandfathering-Fehltreffer — korrigiert auf die echte Gruppen-Semantik,
+  nachgemessen mit 0.
+* **Tests:** `tests/test_condition_mapping_quality_analysis.py` (17): Partition/Label-Vollständigkeit,
+  disjunkter Parent-Split, Mehrfach-Ursachen-Zählung, Gap-Filter ohne Parent-Zeilen, CD-D13-Audit
+  (sauber/Grandfathering/eingepflanzte Fehler), echte Pending-Kette mit CD-D8-Grund,
+  Promotion nur über hypothetische Eltern, geschlossene Gates in der Simulation,
+  Bucket-Treue des Runners, Write-Oberflächen- und Mapping-Datei-Quellwächter. Regression
+  **807 passed / 15 skipped**, `unittest discover` OK. Gegen `dev_omop` wurde nichts
+  geschrieben; keine Mapping-Entscheidung; keine Signaturen geändert.
 
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 790 bestandene Tests am 28.12.2026 (`python -m pytest tests`, inklusive 15 übersprungener Opt-in-Integrationstests: 11 PERSON-Lader- und 4 Single-Patient-Schreibmodus-PostgreSQL-Tests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet), 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing), 7 Adapter-Tests, 12 Write-Modus-Tests, 14 Post-Load-Validierungstests, 8 Multi-Patient-Benchmark-Tests des Single-Patient-Schreibmodus, 17 Read-only-Scope-/Reflection-Cache-Tests, 7 Phase-2B-Wiederverwendungs-Tests und 6 Phase-2C-Bündel-Extraktor-Tests hinzu.
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 807 bestandene Tests am 28.12.2026 (`python -m pytest tests`, inklusive 15 übersprungener Opt-in-Integrationstests: 11 PERSON-Lader- und 4 Single-Patient-Schreibmodus-PostgreSQL-Tests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet), 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing), 7 Adapter-Tests, 12 Write-Modus-Tests, 14 Post-Load-Validierungstests, 8 Multi-Patient-Benchmark-Tests des Single-Patient-Schreibmodus, 17 Read-only-Scope-/Reflection-Cache-Tests, 7 Phase-2B-Wiederverwendungs-Tests, 6 Phase-2C-Bündel-Extraktor-Tests und 17 Mapping-Qualitätsanalyse-Tests hinzu.
  Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader und der CARE_SITE-Abgleich sind nur synthetisch verifiziert; der CARE_SITE-Abgleich wurde zusätzlich read-only gegen die echten Schemas ausgeführt. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 Für die Kette PERSON → VISIT_OCCURRENCE → VISIT_DETAIL gibt es zwei geprüfte Ebenen: synthetische Parent-First-Integrationstests (`tests/test_parent_first_integration.py`, echte Guard-Runner auf In-Memory-SQLite, ohne Datenbankzugriff) und einen gemeinsamen Read-only-Prüfbefehl `run_all_postgres_etl.py`, der alle drei Pipelines gegen eine gemeinsame Engine in Abhängigkeitsreihenfolge ausführt (`shared/db_engine.database_engine`). Der Prüfbefehl besitzt weder `--execute` noch eine Autorisierung noch ein Datensatzkennzeichen und kann daher nicht schreiben; die Stage-Ausgabe ist aggregiert. Verifiziert am 18.12.2026 mit `--row-limit 5`: alle drei Stufen `ok`, `writes=0`, Exit-Code 0, Zielzeilenzahlen unverändert (person 1.640.060, visit_occurrence 1, visit_detail 0, care_site 9.838). Die VISIT_DETAIL-Stufe meldet dabei `approval_pending`, was die fehlende Fachfreigabe von einem technischen Fehler trennt.

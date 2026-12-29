@@ -16,8 +16,8 @@ PowerShell, repo `.venv` (Python 3.14.10 — plain `python` must resolve to it; 
 
 ```powershell
 python -m pip install -r requirements-dev.txt        # requirements-dev.txt pulls in requirements.txt
-python -m pytest tests                               # 790 passed, 15 skipped (11 PERSON + 4 single-patient PG tests, opt-in; re-verified 28.12.2026)
-python -m unittest discover -s tests                 # Ran 790, OK (function-form opt-in PG suites are invisible to unittest by design)
+python -m pytest tests                               # 807 passed, 15 skipped (11 PERSON + 4 single-patient PG tests, opt-in; re-verified 28.12.2026)
+python -m unittest discover -s tests                 # Ran 807, OK (function-form opt-in PG suites are invisible to unittest by design)
 python -m pytest tests\test_visit_detail_pipeline.py -v
 python -m unittest tests.test_visit_detail_pipeline -v
 python -m pytest tests -k dagger -v                  # one test by keyword
@@ -49,6 +49,9 @@ python validate_single_patient_omop.py --person-id <id>         # read-only post
                                                                 # exit 0 aligned / 2 attention / 1 error
 python run_multi_patient_omop_benchmark.py --limit 10          # read-only multi-patient benchmark (cap 1000),
                                                                 # deterministic cohort, aggregate-only, exit 0
+python run_condition_mapping_quality_analysis.py --limit 50    # read-only mapping-quality dossier of the same cohort
+                                                                # (~25 min at 50); exit 0 only with matching partition
+                                                                # + zero CD-D13 audit findings + zero recompute drift
 ```
 
 - Always `python -m pytest` / `python -m unittest`. Bare `pytest` cannot import the top-level
@@ -58,6 +61,9 @@ python run_multi_patient_omop_benchmark.py --limit 10          # read-only multi
   it calls `load_settings()` and runs `COUNT(*)` scans on real ORBIS tables at import time.
 - No linter, formatter, typechecker, CI, git hooks, or opencode/cursor config files exist. Do not
   add or run any.
+- Long database jobs must run SYNCHRONOUSLY with a generous timeout. Detached `Start-Process`
+  launches have been killed and auto-retried by the CLI harness, which double-ran the same
+  read-only analysis against the datalake.
 
 ## Database safety (read before touching any runner)
 
@@ -104,7 +110,8 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
   `VocabularyRepository` — never add per-call `autoload_with` reflection back. Phase 2A
   (28.12.2026): `read_only_scope(engine)` wraps a whole patient's reads in ONE explicitly
   rolled-back READ ONLY transaction (thread-local, same-engine reuse only, a second engine's
-  scope raises); only the benchmark opens it — the WRITE path must never reference
+  scope raises); only the benchmark and `run_condition_mapping_quality_analysis.py` open it —
+  the WRITE path must never reference
   `read_only_scope` (guard test), and without a scope `read_only_connection` keeps its exact
   per-call-transaction behaviour.
   `fetch_dataframe` executes through a `stream_results` server-side cursor and that option stays on
@@ -265,6 +272,29 @@ absent on a fresh clone; tests do not depend on them.
   2/10/50 all green in `docs/multi_patient_benchmark.md`. Tests: `tests/test_multi_patient_benchmark.py` (8),
   `tests/test_phase2b_care_site_and_concept_reuse.py` (7),
   `tests/test_condition_bundle_extract_phase2c.py` (6).
+- `run_condition_mapping_quality_analysis.py` (28.12.2026) classifies the pending CONDITION rows of
+  the same deterministic cohort and simulates parent-first promotion IN MEMORY. Read-only, no
+  `--execute`/authorization/loader import (source-scan guarded). Non-obvious facts:
+  the validator's outcome frames carry ONLY the 21 `CONDITION_QUALITY_COLUMNS`, so parent /
+  compatibility / code diagnostics must come from the post-dedup CANDIDATE frame, id-joined to the
+  pending bucket (`_v_dq_reason`); `_dq_reason` is the single ground truth per row (the FIRST gate
+  that stopped it — the CD-D8 parent check runs LAST, so parent-absent means every other gate
+  passed); counters mirror the runner's bucket semantics (a grandfathered row already in target
+  counts `already_in_target`) and are re-derived per patient against the dry-run report
+  (`recompute_mismatches` fail-closes); the CD-D13 audit must mirror
+  `apply_cd_d13_selection` group semantics — fully cancelled groups get NO decision by design, a
+  grandfathered group marks ALL active rows grandfathered and needs >=1 member id in target, and
+  the constants matter (`DEDUP_STATE_*` differ from `DEDUP_REASON_*` strings). Simulation =
+  `_rebase_case_target_flags` + real transform/CD-D13/validator against a hypothetical target view
+  (global union of the run's new `visit_frame` ids, built before any simulation); it writes
+  nothing. Parent lookup trap: a parent-absent candidate carries NO `visit_occurrence_id` (the
+  transform fills it only when the parent is already in the target) - the parent is
+  `_diagnosis_key -> diagnoses.case_id` (case id IS the visit id). Measured 50 patients
+  (28.12.2026, dossier `docs/condition_mapping_quality_50_patients.md`): pending 2020 = 1732
+  parent-absent (of which 1067 have a `load_ready` parent in the same run, 584 parents outside
+  the completed-case scope, 81 completed-but-unclassified) + 199 CD-D5 + 89 title-gate;
+  simulation promotes exactly 1067; excluded 3651 with 0 CD-D13 audit violations. Tests:
+  `tests/test_condition_mapping_quality_analysis.py` (17).
 - `--mapping-mode` defaults differ per runner and are load-bearing:
   `run_visit_occurrence_postgres_etl.py` -> **approved** (`resolve_visit_mapping_mode(None)`),
   `run_visit_detail_postgres_etl.py`, `run_all_postgres_etl.py` and `run_single_patient_end_to_end.py`
@@ -297,7 +327,9 @@ absent on a fresh clone; tests do not depend on them.
 record; keep "verified" separate from "pending review". `docs/roadmap_6_tables.md` is the plan for
 the six target tables (PERSON, both VISITs, CARE_SITE, DEATH, CONDITION_OCCURRENCE) — planning, not
 verified evidence; its row counts date to 18.12.2026. Standalone numbers in `README.md` go stale —
-trust command output over any doc.
+trust command output over any doc. `docs/provenance_single_patient_findings.md` documents the two
+validator findings on pre-existing rows of patient 478695 as DOCUMENTED ONLY (no data or mapping
+change followed from it).
 
 - **PERSON** — implemented, one real record loaded and verified. `sex` catalog binding stays pending.
 - **VISIT_OCCURRENCE** — technically complete for the approved scope (completed cases `falltyp = 2`

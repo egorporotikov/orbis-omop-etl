@@ -191,14 +191,15 @@ class CauseClassificationTests(unittest.TestCase):
 class DiagnosticStateTests(unittest.TestCase):
     def test_parent_reference_states_are_disjoint_by_parent(self):
         subset = candidates_frame([
-            {"condition_occurrence_id": 1, "visit_occurrence_id": 500},   # in target
-            {"condition_occurrence_id": 2, "visit_occurrence_id": 600},   # hypothetical
-            {"condition_occurrence_id": 3, "visit_occurrence_id": 700},   # completed, unclassified
-            {"condition_occurrence_id": 4, "visit_occurrence_id": 800},   # incomplete case
-            {"condition_occurrence_id": 5, "visit_occurrence_id": None},  # no parent
+            {"condition_occurrence_id": 1, "_diagnosis_key": 1},   # parent in target
+            {"condition_occurrence_id": 2, "_diagnosis_key": 2},   # parent hypothetical
+            {"condition_occurrence_id": 3, "_diagnosis_key": 3},   # completed, unclassified
+            {"condition_occurrence_id": 4, "_diagnosis_key": 4},   # incomplete case
+            {"condition_occurrence_id": 5, "_diagnosis_key": 5},   # no case linkage
         ])
         states = parent_reference_states(
             subset,
+            case_by_key={1: 500, 2: 600, 3: 700, 4: 800},
             target_visit_ids={500},
             hypothetical_visit_ids={600},
             completed_case_ids={700},

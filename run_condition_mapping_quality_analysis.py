@@ -144,18 +144,25 @@ def classify_pending(pending: pd.DataFrame) -> dict[str, Any]:
 def parent_reference_states(
     pending_candidates: pd.DataFrame,
     *,
+    case_by_key: dict[int, int],
     target_visit_ids: set[int],
     hypothetical_visit_ids: set[int],
     completed_case_ids: set[int],
     all_case_ids: set[int],
 ) -> Counter[str]:
-    """Where the parent of each parent-absent pending actually is (disjoint by parent id)."""
+    """Where the parent of each parent-absent pending actually is (disjoint by parent id).
+
+    A parent-absent candidate carries NO ``visit_occurrence_id`` (the transform only fills it
+    when the parent is already in the target), so the parent is resolved through the source
+    linkage ``_diagnosis_key -> diagnoses.case_id`` - case id IS the visit id in this model.
+    """
     states: Counter[str] = Counter()
     if pending_candidates.empty or not {"_v_dq_reason", "_dq_reason"} & set(pending_candidates):
         return states
     mask = _reason_column(pending_candidates) == PARENT_ABSENT_REASON
-    for raw in pending_candidates.loc[mask, "visit_occurrence_id"].tolist():
-        parent_id = parse_integer(raw)
+    for raw_key in pending_candidates.loc[mask, "_diagnosis_key"].tolist():
+        key = parse_integer(raw_key)
+        parent_id = case_by_key.get(key) if key is not None else None
         if parent_id is None:
             states[PARENT_STATE_NOT_A_CASE] += 1
         elif parent_id in target_visit_ids:
@@ -542,6 +549,17 @@ def run_analysis(
             "additional_parent_absence_also_applies"
         ]
         cases = collect["condition_transform_inputs"]["cases"]
+        case_by_key: dict[int, int] = {}
+        diagnoses_frame = collect["condition_transform_inputs"]["diagnoses"]
+        if diagnoses_frame is not None and len(diagnoses_frame):
+            for diagnosis_key, case_id in zip(
+                diagnoses_frame["diagnosis_key"].tolist(),
+                diagnoses_frame["case_id"].tolist(),
+            ):
+                parsed_key = parse_integer(diagnosis_key)
+                parsed_case = parse_integer(case_id)
+                if parsed_key is not None and parsed_case is not None:
+                    case_by_key[parsed_key] = parsed_case
         all_case_ids: set[int] = set()
         completed_case_ids: set[int] = set()
         if cases is not None and len(cases):
@@ -555,6 +573,7 @@ def run_analysis(
                         completed_case_ids.add(parsed)
         _merge(totals["parent_reference_states"], parent_reference_states(
             subset,
+            case_by_key=case_by_key,
             target_visit_ids=target_ids["visit_occurrence"],
             hypothetical_visit_ids=hypothetical_visit_ids,
             completed_case_ids=completed_case_ids,
