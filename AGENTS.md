@@ -16,8 +16,8 @@ PowerShell, repo `.venv` (Python 3.14.10 — plain `python` must resolve to it; 
 
 ```powershell
 python -m pip install -r requirements-dev.txt        # requirements-dev.txt pulls in requirements.txt
-python -m pytest tests                               # 807 passed, 15 skipped (11 PERSON + 4 single-patient PG tests, opt-in; re-verified 28.12.2026)
-python -m unittest discover -s tests                 # Ran 807, OK (function-form opt-in PG suites are invisible to unittest by design)
+python -m pytest tests                               # 820 passed, 15 skipped (11 PERSON + 4 single-patient PG tests, opt-in; re-verified 29.12.2026)
+python -m unittest discover -s tests                 # Ran 820, OK (function-form opt-in PG suites are invisible to unittest by design)
 python -m pytest tests\test_visit_detail_pipeline.py -v
 python -m unittest tests.test_visit_detail_pipeline -v
 python -m pytest tests -k dagger -v                  # one test by keyword
@@ -30,7 +30,7 @@ python run_all_postgres_etl.py --row-limit 5                    # 3 pipelines, o
 python run_all_postgres_etl.py --row-limit 5 --mapping-mode approved   # VISIT_DETAIL resolves 9201/32817 from the signed registry; still cannot write
 python run_single_patient_end_to_end.py --candidate-scan-limit 5 `
   --care-site-rule station_then_department                      # one record through the whole chain
-python run_single_patient_omop_load.py --person-id 478695       # 5-table single-patient dry-run (default; the paired --execute --authorize-single-patient-omop-load write mode exists but has never run against dev_omop and needs the owner's named per-patient authorization)
+python run_single_patient_omop_load.py --person-id 478695       # 5-table single-patient dry-run (default; the paired --execute --authorize-single-patient-omop-load write mode needs the owner's named per-patient authorization and HAS run exactly once against dev_omop — first authorized import, 18 rows committed 28.12.2026 for patient 478695; still never bulk)
 python run_visit_occurrence_postgres_etl.py --mapping-shadow --row-limit 50
 python run_visit_detail_postgres_etl.py --mapping-shadow --row-limit 5
 python run_vocabulary_validation.py                             # --schema optional
@@ -49,6 +49,8 @@ python validate_single_patient_omop.py --person-id <id>         # read-only post
                                                                 # exit 0 aligned / 2 attention / 1 error
 python run_multi_patient_omop_benchmark.py --limit 10          # read-only multi-patient benchmark (cap 1000),
                                                                 # deterministic cohort, aggregate-only, exit 0
+python run_visit_scope_quality_analysis.py --limit 50          # read-only VISIT-scope analysis of the 665 scope pendings
+                                                                # (runs against the isolated Docker copy; exit 0 only with full reconciliation)
 python run_condition_mapping_quality_analysis.py --limit 50    # read-only mapping-quality dossier of the same cohort
                                                                 # (~25 min at 50); exit 0 only with matching partition
                                                                 # + zero CD-D13 audit findings + zero recompute drift
@@ -83,7 +85,8 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
   single-record path hard-codes `row_limit=1` and aborts unless exactly one valid, non-rejected source
   row remains. Review the aggregate dry-run first. Never relax these guards.
 - `run_single_patient_omop_load.py --execute --authorize-single-patient-omop-load` (built
-  28.12.2026, synthetic-SQLite verification only, never executed against `dev_omop`) is the one
+  28.12.2026; ran exactly ONCE against `dev_omop` — the first authorized single-patient import,
+  18 rows committed 28.12.2026 for patient 478695, post-load-validated clean) is the one
   CHAINED write path: it needs both flags as a pair (checked before any DB contact), one `--person-id`,
   then writes all `load_ready` rows parent-first in ONE transaction behind
   `pg_advisory_xact_lock(202612230, person_id)`, with target ids re-read fresh in-transaction.
@@ -110,8 +113,10 @@ Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHE
   `VocabularyRepository` — never add per-call `autoload_with` reflection back. Phase 2A
   (28.12.2026): `read_only_scope(engine)` wraps a whole patient's reads in ONE explicitly
   rolled-back READ ONLY transaction (thread-local, same-engine reuse only, a second engine's
-  scope raises); only the benchmark and `run_condition_mapping_quality_analysis.py` open it —
-  the WRITE path must never reference
+   scope raises); only the benchmark and `run_condition_mapping_quality_analysis.py` open it —
+   `run_visit_scope_quality_analysis.py` reuses that runner's `_patient_pass` as its single
+   scope opener —
+   the WRITE path must never reference
   `read_only_scope` (guard test), and without a scope `read_only_connection` keeps its exact
   per-call-transaction behaviour.
   `fetch_dataframe` executes through a `stream_results` server-side cursor and that option stays on
@@ -326,8 +331,48 @@ absent on a fresh clone; tests do not depend on them.
 `docs/etl_progress.md` (German, dated `Stand:` log) and `docs/README_technical.md` are the running
 record; keep "verified" separate from "pending review". `docs/roadmap_6_tables.md` is the plan for
 the six target tables (PERSON, both VISITs, CARE_SITE, DEATH, CONDITION_OCCURRENCE) — planning, not
-verified evidence; its row counts date to 18.12.2026. Standalone numbers in `README.md` go stale —
-trust command output over any doc. `docs/provenance_single_patient_findings.md` documents the two
+verified evidence; its row counts date to 18.12.2026. `docs/docker_real_data_integration_test.md`
+is the passed 29.12.2026 50-patient Docker-DB integration test (real data copy, isolated server;
+49 committed + 1 noop, 50/191/798/1067, rollback + idempotency proven; container data dies with
+the container). `docs/docker_100_patients_2020_report.md` is the passed 29.12.2026 follow-up on a
+separate container (`omop-etl-2020-test-pg`, port 55434): deterministic 100-patient cohort with
+2020 discharges, 100 committed (0 refused/rolled_back), 100/747/2902/4092, validator 100x exit 0,
+annual scope 158/158 classifiable 2020 visits and 930 of 1.355 lid-11-bound case-diagnosis rows,
+version-23 gap measured as ~irrelevant for this cohort (0 v23 rows), lid-13 reappears (D2); the
+owner deleted that container on 29.12.2026 and it was rebuilt identically (same name/port/cohort,
+count-identical reload). `docs/condition_coverage_2020_analysis.md` is the unsigned read-only
+follow-up on the same cohort: the 425 unloaded 2020 case-diagnoses split exactly into pending 102
+(CD-D5 54 + CD-D6a 48, all 44 gap pairs version 37) + excluded 323 (CD-D4 318 — 94,7 % Z-block
+with invalid/out-of-domain `Maps to` targets, Z11 alone 91 keys — + CD-D3 5); CD-D8/CD-D13/version
+gates are 0 in scope, mapping coverage 935 vs load coverage 930, and the global-version-confirm
+simulation adds +0 (annual and whole-patient) — version locks are inert for this cohort; no
+approval, no registry change.
+`docs/visit_scope_quality_50_patients.md` analyses the remaining 953 pendings
+(665 VISIT-scope parent-absent = 81 completed-but-lid-13 + 584 open/stornierte cases without
+entldat — promotable today: exactly 81, needs a lid-13 approval; the 584 stay excluded by missing
+end dates, not by the scope rule alone). `docs/visit_lid13_mapping_review.md` is the unsigned
+29.12.2026 examination dossier for a lid-13 ("teil", teilstationaer) decision: population 62,693
+completed cases carry lid 13 (99.8 % lid-13-only, median case span 0.27 d, day-care units), the
+installed Visit vocabulary has NO partial/day-care standard concept, and precedence 11 > 1 > 13
+would leave every already-classified case untouched; it recommends nothing and approves nothing —
+only a newly signed registry record can decide. `docs/condition_mapping_improvement_review.md`
+is the unsigned 29.12.2026 improvement dossier for the 288 open CONDITION rows of the same cohort
+(199 CD-D5 + 89 CD-D6a): category A = 97 rows are ALL catalog-version-23 pairs with unique standard
+target + title unchanged (66-pair package measures the same +84 load_ready as a full v23
+confirmation; 13 more wait on open-case parents, not on CONDITION), B = 118 title-held rows (the
+mandatory CD-D6a gate released 0 of 89 in EVERY simulation variant, pair signatures included —
+fail-closed measured), C = 67 ambiguous rows over 30 codes (candidate targets listed, engine can
+never release ≥2 targets), D = 6, E = 0; versions 10/20 are pre-GM legacy (5/6 population rows,
+0 cohort rows); all simulations ran production functions through DI-injected in-memory configs —
+no approval, no file change, no gate relaxation. `docs/icd10gm_version23_approval_review.md` is
+the unsigned 29.12.2026 release-review dossier preparing a decision on the 97 category-A rows:
+it examines every one of the 66 (code, v23) pairs individually (fresh 66/66 `unchanged` title
+states via the production extractor, exactly one valid `Maps to` -> valid standard Condition
+target per source, 0 key-attribute drift 23↔43, no dagger literals, per-pair fan-in /
+population-exposure / parent-open risk flags, 80.165 population rows at stake) and recommends
+the Option-B pair-package as a RECOMMENDATION ONLY — every reviewer/date/decision field is an
+open template, §17.6's four signed pairs stay disjoint and untouched. Standalone numbers in
+`README.md` go stale — trust command output over any doc. `docs/provenance_single_patient_findings.md` documents the two
 validator findings on pre-existing rows of patient 478695 as DOCUMENTED ONLY (no data or mapping
 change followed from it).
 
@@ -340,9 +385,14 @@ change followed from it).
 - **VISIT_DETAIL** — prototype, concept pair 9201/32817 approved as decision A of
   `docs/visit_detail_concept_approval_record.md`, scope-bound to `movementtype = 157114 AND
   staytypeid = 11`; never broaden that scope or narrow the concept from a ward name.
-  `load/visit_detail_load.py` is verified only by synthetic SQLite tests and has never run against
-  `dev_omop`; the parent visit must already exist in target `VISIT_OCCURRENCE`. Unexplained: target
-  `visit_detail` already holds one row (id 10518) — clarify its provenance before any further load.
+  `load/visit_detail_load.py` ran against `dev_omop` first on 28.12.2026 via that first authorized
+  single-patient import (12 rows, validator-clean); the parent visit must already exist in target
+  `VISIT_OCCURRENCE`. The pre-existing target row id 10518 is CLARIFIED (29.12.2026,
+  `docs/quality_round_next_decisions.md` §1): fully rule-conforming (decision-A scope, 9201/32817,
+  CS-D9 care_site, exact source datetimes), it appeared between the 18.12. and 21.12.2026 counts —
+  pre-dating the chained write path — was not created by this repo's loaders and is not derivable
+  from the repo (no audit columns; open operator question, D7 of that report); it needs no — and
+  must get no — correction.
 - **CARE_SITE** — installed table is an identity map of `orbis.orgaebene` (9,838 rows,
   `place_of_service_concept_id` / `location_id` NULL in every row). **There must be no CARE_SITE
   loader or insert path** (`tests/test_care_site_mapping.py` asserts it stays absent);
@@ -358,7 +408,14 @@ change followed from it).
     stay pending. Version 23 (ICD-10-GM 2006) is released only per-pair through the signed §17.6
     entries CD-23-A1…A4 (targets 4247238/198082/439314/435835, resolver state
     `catalog_version_pair_confirmed_by_code`); never add/edit a `historical_code_confirmations`
-    entry or map any further 2006 code without a new named confirmation.
+    entry or map any further 2006 code without a new named confirmation (per-pair review dossier
+    for 66 further v23 pairs, unsigned: `docs/icd10gm_version23_approval_review.md`). Owner
+    decision 29.12.2026 (recorded, dossier §11): Option B chosen, the pair entries are drawn
+    ONLY by the owner personally into the mapping file (an agent never drafts or writes them,
+    not even pending ones), and the I10 triad I10.00/I10.01/I10.90 -> 320128 is WITHDRAWN until
+    a separate collapse-acceptance statement is signed — operative package 63 pairs (CD-23-A5…A67
+    reserved), +76 load_ready measured. Once the owner's entries land, the shipped-state guard
+    tests must be rewritten to that new signed reality.
   - The **title gate is mandatory and never switchable off**: a historical version applies a concept
     only when the code title is unchanged vs reference catalog 43 AND a unique standard target
     exists; unmeasured pairs fail closed; version 43 itself is never gated (`held_by_title_gate_cd_d6a`).

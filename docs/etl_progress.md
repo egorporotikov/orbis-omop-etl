@@ -1904,10 +1904,250 @@ Referenzprüfung) und CONDITION_OCCURRENCE in einem Lauf vorzubereiten -
   **807 passed / 15 skipped**, `unittest discover` OK. Gegen `dev_omop` wurde nichts
   geschrieben; keine Mapping-Entscheidung; keine Signaturen geändert.
 
+## Docker-Integrationstest mit echten ORBIS-Daten (Stand 29.12.2026, neunundvierzigster Schritt)
+
+Auf Owner-Auftrag wurden die unveränderten Pipelines gegen eine isolierte Docker-PostgreSQL-17
+(`omop_etl_test`, nur 127.0.0.1, kein Volume) mit einer Kopie echter Daten getestet; Report
+`docs/docker_real_data_integration_test.md`. Aufbau: 13 `dev_omop`-Tabellen nach gemessener DDL
+(67 Constraints, 25 Indizes), Vokabular-Zielsubset (27.338 Concepts: 17.490 ICD10GM + 8.357
+Maps-Ziele; 38.148 Edges; Pins gemessen wie signiert), `care_site`-Identitätskarte 9.840,
+ORBIS-Referenz voll (diagnosen 416.421) und nach Owner-Freigabe die deterministische
+50-Patienten-Kohorte (537 Fälle, 2.015 Aufenthalte, 5.671 Diagnose-Art-Zeilen) als Kopie.
+Umleitung ausschließlich über Prozess-Env; `.env` unangetastet, Datalake nur read-only.
+
+Ergebnis: 49 `committed` + 1 `noop`, Inserts 50 Personen / 191 Besuche / 798 Details /
+**1.067 Conditions — exakt die simulierte Förderzahl des 50-Patienten-Dossiers**. Parent-first-
+Promotion in-Transaction wirksam; keine Concept-0/PENDING-Zeile im Target; FK-Prüfungen allseitig
+0 Verwaiste; `validate_single_patient_omop.py` 50/50 `aligned` (exit 0); zweiter Voll-Loop 50×
+`noop` (Idempotenz); erzwungener Intermediate-Fehler (Test-Trigger, nur Test-DB) →
+`rolled_back` mit 0 Restzeilen und danach vollständige Wiederholung. Keine Mapping-, Signatur-
+oder Code-Änderung; keine Commits/Pushes im Test. Randnotiz: PERSON liest `orbis.patient` +
+`orbis.natperson` (beide Tabellen müssen in einer Test-DB existieren); die installierte
+`care_site` zählt aktuell 9.840 (nicht 9.838 vom 18.12.).
+
+## VISIT-Scope-Analyse: die 665 Scope-Pending der 50-Patienten-Kohorte (Stand 29.12.2026, fünfzigster Schritt)
+
+Neuer rein lesender Treiber `run_visit_scope_quality_analysis.py` (kein `--execute`, keine
+Loader-Importe, Guard-Tests; nutzt `_patient_pass`, den CD-D13-Tail, den Validator und
+`simulate_parent_promotion` des Mapping-Qualitätslaufes unverändert; lid-/Aufenthalts-Aggregate
+über `read_only_connection` + `fetch_dataframe`; CS-D9 über den echten Resolver). Dossier:
+`docs/visit_scope_quality_50_patients.md`. Ausgeführt gegen die isolierte Docker-Kopie der
+Kohorte (read-only; Katalog-Labels und `orbis.falltypen` zusätzlich read-only am Datalake).
+
+Ergebnis: Die 665 Scope-Zeilen hängen an 251 verschiedenen Fällen (disjunkt). Gruppe A: 81
+Zeilen an 11 abgeschlossenen Fällen, die über lid 13 („teil“, Katalog 85656) klassifiziert
+sind — alle strukturell valide, CS-D9-lösbar; die Simulation promotert bei lid-13-Freigabe
+exakt 81 Conditions. Gruppe B: 584 Zeilen an 240 Fällen mit `falltyp = 1` „aktueller Fall“
+(239) bzw. `falltyp = 3` „storniert“ (1); kein einziger hat ein Entlassdatum (193 ohne Ende,
+47 ohne beide), die lid-Verteilung ist amb 192 / vor 47 / keine Statuszeile 1 — diese Fälle
+scheitern heute am fehlenden Abschlussdatum, nicht erst an der Scope-Regel, und promotern in
+der Simulation 0. VISIT_DETAIL-Effekt der Scope-Erweiterung: 0 (keine Aufenthaltszeile im
+signierten Detail-Scope auf einem betroffenen Fall). Reconciliation: Partition 665+199+89=953
+(=2020−1067), Excluded unverändert 3651, CD-D13-Audit 0 Verletzungen (1576 ehemalige
+`superseded`-Zeilen tragen nach dem echten Load korrekterweise `grandfathered`; 1203+1576 =
+2779), keine neuen Freigaben. Freigabebedarf liegt allein bei lid 13; falltyp 1/3 werden dem
+Eigentümer als bewusst ausgeschlossen empfohlen.
+
+## lid-13-Prüfungsdossier: Prüfungsgrundlage für eine „teil“-Entscheidung (Stand 29.12.2026, einundfünfzigster Schritt)
+
+Rein lesende Prüfung einer möglichen lid-13-Zuordnung (Katalog 85656, longtext „teilstationär“,
+Blatt-Eintrag gültig bis 4000). Datalake und Docker-Kopie ausschließlich read-only; keine
+Mapping-, Registry-, Code- oder Signaturänderung; Dossier `docs/visit_lid13_mapping_review.md`
+ist bewusst unbesetzt (Entscheidungsfeld leer).
+
+Befunde (aggregate only, 29.12.2026): lid 13 erscheint fast ausschließlich allein — 62.592
+abgeschlossene Fälle mit nur lid 13, daneben nur 56× (10,13), 37× (12,13), je 3× (1,13) und
+(11,13) sowie 2× (10,12,13); insgesamt ≈ 62.693 Fälle. Der klinische Fingerabdruck ist
+tagesklinisch: Fallspannen-Median 0,27 Tage (lid 11: 3,59), P95 56,3 Tage bei Modus 3
+Aufenthalte je Fall, Top-Einheiten durchweg Tageskliniken (Onkologie 12.361, Schmerz 3.491,
+DER/NRO-Pneumologie, Dialyse) und „Station 5.6“ (28.739). Die Kohorte enthält genau 11 solche
+Fälle; ihre Förderzahl 81 Conditions und 0 VISIT_DETAIL-Betroffenheit stammen unverändert aus
+der Simulation des fünfzigsten Schritts. Entscheidende Domänen-Evidenz: die installierte
+Vollvokabel (Visit 20211216) besitzt **kein** Standard-Visit-Konzept für teilstationär/
+day-care (Volltextsuche über 6,56 Mio. Konzepte; einziger naher Treffer ist ein LOINC-Measurement-
+Gruppenkonzept); jede Zuordnung wäre daher eine Konventionsentscheidung — 9201 überzeichnet die
+1,61-Mio.-Inpatient-Population, 9202 würde die 201-er Outpatient-Population zu 99,7 % dominieren.
+Eine Ergänzung der Präzedenz auf 11 > 1 > 13 ließe alle 1.613.281 heute klassifizierten Fälle
+unverändert. Die Optionen A (→ 9201), B (→ 9202) und C (bewusst pending lassen) sind im Dossier
+mit Kosten dargestellt; aus Mapping-Disziplin ist C die einzig automatisch ableitbare — eine
+Empfehlung als Freigabe ist damit nicht verbunden. Nur eine neue namentliche Registry-Entscheidung
+entscheidet.
+
+## CONDITION Mapping-Verbesserungsrunde: die 288 offenen Zeilen der 50-Patienten-Kohorte (Stand 29.12.2026, zweiundfünfzigster Schritt)
+
+Rein lesende Untersuchung der 288 Mapping-Gap-Zeilen (199 CD-D5 + 89 CD-D6a) gegen die isolierte
+Docker-Kopie; alle Simulationen liefen durch die echten Resolver-/Transform-/CD-D13-/Validator-
+Funktionen mit synthetischen In-Memory-Config-Kopien (DI wie im Benchmark; ausgelieferte Registry,
+Pins und Signaturen unberührt; keine Gate-Umgehung). Dossier:
+`docs/condition_mapping_improvement_review.md`.
+
+Befunde: Alle 134 Zeilen mit ungeklärter Katalogversion gehören zu Version 23 (2006); ids 10 und 20
+sind Vor-GM-Altlasten (5 bzw. 6 Programmzeilen) mit 0 Kohortenzeilen. Disjunkte Kategorien:
+A=97 (v23-Paare mit eindeutigem Standard-Ziel und unverändertem Titel gegen 43 — 66 Paare,
+Ziel-Concepts gemessen), B=118 Titel-Holds (89 aktuelle CD-D6a + 29, die bei jeder
+23-Bestätigung ins Titel-Gate wandern), C=67 mehrdeutige Zeilen über 30 Codes (Kandidatenziele
+gelistet, u. a. M51.1 → 75344/4216397; die Engine kann bei ≥2 Zielen nichts freigeben), D=6
+(4 maps_to_missing C77/C78 + 2 Dagger-Literale H36.0*/G82.0- → CD-D12-Aktivierungsfall), E=0;
+Summe exakt 288. Simulation: 97 von 199 CD-D5-Zeilen bestehen ihr Concept-Gate (84 sofort
+`load_ready`, 13 nur noch Eltern-blockiert an offenen Fällen), 0 von 89 CD-D6a-Zeilen bestehen in
+irgendeiner Variante ihr Titel-Gate — Paar-Signaturen mit geändertem Titel bleiben held
+(nachgewiesene Fail-closed-Wirkung); ein 66-Paar-Paket fördert exakt dasselbe wie eine globale
+23-Bestätigung (+84), bei engerem Scope. pending 953→869, excluded 3651 und already_in_target
+1067 unverändert, CD-D13-Audit in jeder Variante 0 Verletzungen, rejected 0. Keine Freigabe,
+keine Signatur, keine Datei- oder Pin-Änderung, kein Commit.
+
+## ICD-10-GM-Version-23-Freigabedossier: alle 66 Code-Version-Paare einzeln geprüft (Stand 29.12.2026, dreiundfünfzigster Schritt)
+
+Rein lesende Einzelfallprüfung der 66 Kategorie-A-Paare (97 Kohortenzeilen) als prüffertige
+Entscheidungsgrundlage; Dossier `docs/icd10gm_version23_approval_review.md`. Je Paar gemessen:
+Rohtitel beider Kataloge (`diagnosen.diagbez`, je eindeutig) mit frischer Titelzustands-Messung
+durch die Produktionsfunktion — **66/66 `unchanged`** gegen Referenz 43; Schlüsselattribute
+(`diagkurz`/`codesgbv`/`artamtl`/`artsgbv`) 23↔43 ohne jeden Drift, alle Primär-P (keine
+Dolch-/Stern-Codes); Quell-Concepts 66/66 gültig in `ICD10GM 2026`; je genau **eine** gültige
+`Maps to`-Kante auf je ein gültiges Standard-Condition-Concept (analog §17.7); Fan-in der Ziele,
+Populations-Exposure je Paar (Paket: 80.165 Programmzeilen ≈ 15,4 % aller v23-Zeilen) und
+Elternstatus. Risikoklassen R0–R4: 37 Paare ohne Auffälligkeit, I10-Trias kollabiert auf 320128,
+9 Ziele mit Fan-in ≥ 4, 12 Paare mit Exposure ≥ 2.000 (max. I10.00: 8.785), 11 Paare mit
+offenen Eltern (Wirksamkeit, kein Freigerisiko). Die vier §17.6-Paare sind disjunkt (0
+Pending-Zeilen) und unberührt; Version 23 bleibt in `version_compatibility` pending, Pins,
+Gates und Signaturen unverändert. Empfehlung (als Empfehlung, nicht als Entscheidung):
+Option B — 66 Einzelbestätigungen im §17.6-Format, gemessener Nutzen +84 `load_ready`
+identisch zur globalen v23-Bestätigung bei engstem Scope. Reviewer-, Datums- und
+Entscheidungsfelder sind als offene Templates vorbereitet; kein Eintrag wurde gesetzt,
+keine Datenbank-Schreiboperation, kein Commit.
+
+**Inhaberentscheidung 29.12.2026 (protokolliert, vom Agenten nicht signiert):** **Option B
+gewählt** — die 66 (nach Ausstieg der Trias: 63) Paarbestätigungen werden vom
+Genehmigungsinhaber **persönlich und selbst** in `mappings/condition_occurrence_mapping.json`
+gezeichnet; der Agent hat keine Entwürfe in die Mapping-Datei geschrieben und schreibt die
+Signaturfelder nie. **Die I10-Trias (I10.00, I10.01, I10.90 → 320128) ist zurückgestellt**,
+bis eine ausdrückliche Zusatzfeststellung zur Kollaps-Akzeptanz vorliegt; eine
+Formulierungsvorlage dafür wird bewusst nicht vorbereitet. Maßgeblicher Umfang damit:
+63 Paare / 89 Kohortenzeilen / +76 `load_ready` (13 Eltern-pending unverändert) /
+61.878 Populationszeilen (Addendum §11 des Dossiers). Guard-Tests auf die neue signierte
+Realität werden erst nach dem Eintrag des Inhabers geschrieben.
+
+## Kontrollierte Qualitätsverbesserungsrunde: 10518-Provenanz, 63-Paare-Status, Kategorie-C/D (Stand 29.12.2026, vierundfünfzigster Schritt)
+
+Rein lesende Bündelrunde über sechs Prüfpunkte; priorisierter Bericht
+`docs/quality_round_next_decisions.md`. Keine Schreiboperation, keine neue Freigabe, kein
+Signaturfeld gesetzt, kein Commit.
+
+* **VISIT_DETAIL 10518 — Provenanz geklärt (Ursache dokumentiert):** Zielbestand heute
+  gemessen **13** visit_detail / 3 visit_occurrence / 5 condition_occurrence / person
+  1.641.267 — unverändert gegen 28.12. Alle 13 Detailzeilen gehören zu drei abgeschlossenen
+  Fällen (`falltyp=2`, lid 11) des Patienten 478695, ausnahmslos `movementtype=157114` UND
+  `staytypeid=11`, Datums-/Zeitwerte sekundengenau gegen `beginn`/`ende`. 10518 (= erster
+  Aufenthalt von Bestandbesuch 6350, `care_site_id` 17062, CS-D9-konform) ist eine
+  **Bestandszeile, die dem Schreibpfad vorausgeht**: Hard-Grenzen 18.12. Bestand 0 →
+  21.12. Bestand 1; der Fünf-Tabellen-Schreibpfad wurde erst 28.12. gebaut und ist seither
+  genau einmal gegen `dev_omop` gelaufen (erster autorisierter Import, committed 18 Zeilen:
+  visit_detail **12**, visit_occurrence 2, condition 4 — in `docs/README_technical.md`
+  festgehalten); dieser erkannte 10518 als `already_in_target` und schrieb nie ein Update
+  (12 ≠ 13). Die 21.12.-Schließung hielt fest „not created in this session". Akteur aus dem
+  Repo nicht ableitbar (Zieltabelle ohne Audit-Spalten) — Betreiberfrage D7; die Zeile ist
+  fachlich/formal korrekt (Validator 13/13, deviating=0) und braucht keine, aber auch keine
+  erlaubte Korrektur. AGENTS.md auf diesen Stand gesetzt (10518 geklärt; Detail-Loader am
+  28.12. einmal gelaufen — die drei „never executed against dev_omop"-Formulierungen waren
+  faktisch veraltet).
+* **63-Paare-Status und fehlende Signaturen (gemessen aus der Mapping-Datei, unverändert):**
+  `historical_code_confirmations` enthält **nur CD-23-A1…A4 (approved)**; die 63 Paket-Paare
+  sind nicht als Entwurf eingetragen, **0 von 63** Signaturfelder gesetzt. `confirmed_catalog
+  _version_ids` [21,22,24–43], **23 bleibt pending**; Titel-Gate `mandatory: true`
+  Referenz 43 — **Punkt 11 erfüllt: Gate nicht angetastet**. I10-Trias weiter zurückgestellt.
+  Vollständige Liste offener Entscheidungen im Bericht §2/§8 (D1 63× Paarzeichnung,
+  D2 lid-13, D3 584 offene Fälle, D4 Kategorie-C-Zielwahl, D5 ids 10/20 schließen,
+  D6 CD-D12-Aktivierung, D7 Betreiberfragen, D8 Commits).
+* **lid-13:** Entscheidungslage zusammengefasst (Bericht §3) — Dossier unsigned, 62.693
+  lid-13-Fälle ohne Standard-Visit-Konzept; es fehlt allein die namentliche Registry-Entscheidung.
+* **Kategorie-C-Review vorbereitet (Bericht §4):** 30 Codes / 54 Code-Version-Paare / 67
+  Zeilen; jeder Quell-Concept hat **2–3 gültige Standard-Ziele** (110 Kandidatenkanten, im
+  installierten `ICD10GM 2026` nachgemessen), 25 Zeilen mit offenen Eltern (sofort förderbar
+  nur 42). 7 Paare (E10.11/E10.30/E11.20/E11.50/E11.61/J69.0/L03.10 je v23) gehören wegen
+  Ambiguität **nicht** zum 63er-Paket. Engine kann bei ≥2 Zielen nie freigeben — nötig ist
+  die Reviewer-Zielwahl je Code.
+* **Kategorie-D dokumentiert (Bericht §5):** 6 Zeilen — 4× `maps_to_relationship_missing`
+  (C77.1/C78.0/C78.1/C78.7; Vokabel-Seite, nur Beobachtung) + 2 Dagger-Literale
+  (G82.0-/H36.0*, `code_absent_from_vocabulary`, beide Eltern offen). Alle sechs bleiben
+  korrekt `pending_review`; kein Konzept erfunden.
+* **Regression:** `python -m pytest tests` **820 passed / 15 skipped** (Baseline gehalten);
+  Sonden/Artefakte `q2_probe.py`/`q2_catc.py`/`quality_round2.json`/`category_c.json` in Temp.
+  Git-Status: neun uncommitteden Artefakte (Liste Bericht §10) — kein Commit/Push ausgeführt.
+
+## Docker-Integrationstest 100 Patienten mit abgeschlossenen Fällen des Behandlungsjahrs 2020 (Stand 29.12.2026, fünfundfünfzigster Schritt)
+
+* **Auftrag und Gate:** unveränderter Fünf-Tabellen-Kettenlauf gegen einen deterministischen
+  2020-Ausschnitt; Owner-Freigabe **vor** der Datenkopie mit gemessenen Fakten erteilt;
+  Datenlake und echtes `dev_omop` durchgehend read-only; keine Mapping-/Registry-/Freige-Änderung,
+  keine Commits aus dem Test. Dossier: `docs/docker_100_patients_2020_report.md`.
+* **Isolation:** eigener Container `omop-etl-2020-test-pg` (postgres:17.4-alpine,
+  Loopback `127.0.0.1:55434`, DB `omop_etl_2020`, kein Volume = Aufbewahrung mit
+  Containerlebensdauer); Vorab-Leerheit, Verbindungsnachweis über den produktiven Settings-Pfad
+  und Unverändertheit des 50er-Containers (50/191/798/1067) gemessen.
+* **Kohorte:** Patienten mit ≥ 1 abgeschlossenen Fall (`falltyp = 2`) mit Entlassung 2020,
+  gültige ID, `natperson` vorhanden, `ORDER BY person_id LIMIT 100` (reproduzierbar).
+  Population: 76.935 Fälle / 52.483 Patienten; Footprint der 100: 2.124 Fälle (779 abgeschlossen,
+  159 mit 2020-Entlassung — 158 lid 11, 1 lid 13), 7.976 Aufenthalte, 16.492 aktive
+  Klassifizierungszeilen; 2020-Zeilen ausschließlich Versionen 37/36, beide bestätigt, 0 mit
+  ausstehender Versionsbestätigung.
+* **Ablauf und Ergebnisse:** Vokabular/Kataloge/`care_site`-Identitätskarte kopiert
+  (concept 27.338, edges 38.148, care_site 9.840), Kohortendaten kopiert (fußpunktgleich);
+  Build-Befund: `orbis.patient` fehlte wie vor Schritt-49-Nachzug — in der Testinfrastruktur
+  behoben, Repo unverändert. ETL: **100× committed / 0 refused / 0 rolled_back**, Zielstände
+  exakt Log-Summen (PERSON 100, VISIT_OCCURRENCE 747, VISIT_DETAIL 2.902, CONDITION_OCCURRENCE
+  4.092), Concepts exklusiv 9201/32817 bzw. 32020, 0 Concept-0-Zeilen, 0 Dangling-FKs,
+  CS-D9-Füllung 747/747 + 2.902/2.902; Validator **100× Exit 0**; Idempotenz 100× `noop`;
+  Rollback-Nachweis (erzwungener Trigger → `rolled_back`, 0 Zeilen, Erholung 1/9/36/42).
+* **Jahreskennzahlen (2020-Fall-Scope):** Besuche 158/158 klassifizierbarer Fälle (= 99,4 %
+  aller 159), Details 615 unter 2020-Eltern, Conditions 930 von 1.355 lid-11-gebundenen
+  Case-Diagnose-Zeilen (68,6 %); Datums-Sanity-Ziele 0/0/0.
+* **Mapping-Qualität (produktiver Analysemotor auf dem Testknoten, ganze Patienten):**
+  `already_in_target 4.092`, `load_ready 0`, `pending 2.458` (CD-D8 1.644 — davon 103
+  abgeschlossen-unklassifiziert (lid 13) —, CD-D5 499, CD-D6a 315), `excluded 11.510`
+  (Grandfathering 9.611, Supersession 2.905, CD-D4 1.629 …), Simulation `promoted 0`,
+  `recompute_mismatches 0`, CD-D13-Audit 0 Verletzungen; 82 Zeilen mit ausstehender
+  Versionsbestätigung liegen vollständig außerhalb des 2020-Jahresumfangs.
+* **Vergleich 50er-Kohorte:** Ladefallzahlen je Patient (3,8→7,5 Besuche) sind
+  Kohortenzusammensetzung (kleinste IDs = Langzeitakten), kein Jahreseffekt; die
+  Version-23-Lücke (D1) trifft diese 2020-Kohorte praktisch nicht (0 v23-Zeilen), das
+  lid-13-Thema (D2) erscheint auch 2020 (1 Fall) — konsistent zum Prüfdossier.
+  Regression: keine Repo-Code-Änderung, Testsuite nicht betroffen.
+
+## Condition-Coverage 2020: Ursachenanalyse der 425 nicht geladenen Case-Diagnosen (Stand 29.12.2026, sechsundfünfzigster Schritt)
+
+* **Auftrag und Grundlage:** read-only-Ursachenanalyse des 2020-Rests aus
+  `docs/docker_100_patients_2020_report.md` §6; Nenner 1.355 lid-11-gebundene
+  Case-Diagnosen, geladen 930 (68,6 %), SQL-Zählung und produktiver Analyse-Motor
+  stimmen exakt überein. Motor: ausschließlich Produktionsfunktionen
+  (`_patient_pass`, `run_condition_dedup_and_validate`, `pending_cause_key`,
+  `ApprovedConditionRules.from_config` mit In-Memory-Variante); keine
+  Registry-/Mapping-/Freige-Änderung, keine Commits aus der Analyse.
+  Dossier: `docs/condition_coverage_2020_analysis.md`.
+* **Umgebung:** der Owner hatte den 2020-Container gelöscht; identischer Neubau
+  (gleicher Name/Port/Kohorte) mit zählergleich verifizierter Kopie und Neu-Ladung
+  (100× committed, 100/747/2.902/4.092) vor der Analyse.
+* **Ergebnis (Schlüsselgranularität, eine Zeile = eine Case-Diagnose):** die 425
+  teilen sich exakt in pending 102 (CD-D5 54, CD-D6a 48) und excluded 323
+  (CD-D4 318, CD-D3 5); CD-D8, CD-D13-Verlust, rejected und Versions-Gate sind im
+  Jahresumfang jeweils 0. Mapping-Abdeckung 935 (69,0 %) gegen Lade-Abdeckung 930 —
+  die Differenz ist exakt die CD-D3-Gruppe.
+* **Profile:** CD-D4 ist zu 94,7 % Z-Block-Vocabulary (invalid/out-of-domain-Ziele,
+  Z11 allein 91 Schlüssel; vollständige Paarliste im Dossier); CD-D5/CD-D6a betreffen
+  44 Paare ausschließlich Version 37 mit Clustern C77/C78/C79 (34), J44/J45 (13),
+  J96 (11), E10/E11 (7), T81/T82 (5), M51.1 (4).
+* **Simulation (Versionsblock global bestätigt, Paarblock leer):** +0 im
+  Jahresumfang und +0 über ganze Patienten — die Versionssperre ist für diese
+  Kohorte wirkungslos; alles ohne neue inhaltliche Entscheidung Ladbare ist bereits
+  geladen (`load_ready 0` baseline).
+* **Vergleich 50er-Kohorte:** die Dort adressierten Hebel (Eltern-Promotion,
+  v23-Paket) wirken im 2020-Jahresumfang nicht; 98,8 % des Rests hängen an
+  CD-D4/CD-D5/CD-D6a. Optionen priorisiert im Dossier §7 — ohne Votum, ohne
+  Freigabe. Regression: keine Repo-Code-Änderung, Testsuite nicht betroffen.
+
 ## Tests und Verifikationsstand
 
-Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 807 bestandene Tests am 28.12.2026 (`python -m pytest tests`, inklusive 15 übersprungener Opt-in-Integrationstests: 11 PERSON-Lader- und 4 Single-Patient-Schreibmodus-PostgreSQL-Tests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet), 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing), 7 Adapter-Tests, 12 Write-Modus-Tests, 14 Post-Load-Validierungstests, 8 Multi-Patient-Benchmark-Tests des Single-Patient-Schreibmodus, 17 Read-only-Scope-/Reflection-Cache-Tests, 7 Phase-2B-Wiederverwendungs-Tests, 6 Phase-2C-Bündel-Extraktor-Tests und 17 Mapping-Qualitätsanalyse-Tests hinzu.
- Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader und der CARE_SITE-Abgleich sind nur synthetisch verifiziert; der CARE_SITE-Abgleich wurde zusätzlich read-only gegen die echten Schemas ausgeführt. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
+Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 820 bestandene Tests am 29.12.2026 (`python -m pytest tests`, inklusive 15 übersprungener Opt-in-Integrationstests: 11 PERSON-Lader- und 4 Single-Patient-Schreibmodus-PostgreSQL-Tests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet), 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing), 7 Adapter-Tests, 12 Write-Modus-Tests, 14 Post-Load-Validierungstests, 8 Multi-Patient-Benchmark-Tests des Single-Patient-Schreibmodus, 17 Read-only-Scope-/Reflection-Cache-Tests, 7 Phase-2B-Wiederverwendungs-Tests, 6 Phase-2C-Bündel-Extraktor-Tests und 17 Mapping-Qualitätsanalyse-Tests sowie 13 VISIT-Scope-Analyse-Tests hinzu.
+ Die reale PostgreSQL-Ladung für PERSON und die reale PostgreSQL-Ladung für VISIT_OCCURRENCE wurden jeweils verifiziert. Der VISIT_DETAIL-Loader ist seither ebenfalls real verifiziert: über den ersten autorisierten Ein-Patienten-Import am 28.12.2026 lief er genau einmal gegen `dev_omop` (12 Detailzeilen, Post-Load-Validator clean; siehe vierundfünfzigster Schritt und `docs/README_technical.md`), zuvor war er ausschließlich synthetisch (SQLite) geprüft. Der CARE_SITE-Abgleich bleibt ohne eigenen Loader (CS-D7) und ist synthetisch sowie read-only gegen die echten Schemas verifiziert. Diese Einzeltests belegen keinen vollständigen Produktionslauf; eine großskalige Beladung wurde nicht getestet.
 
 Für die Kette PERSON → VISIT_OCCURRENCE → VISIT_DETAIL gibt es zwei geprüfte Ebenen: synthetische Parent-First-Integrationstests (`tests/test_parent_first_integration.py`, echte Guard-Runner auf In-Memory-SQLite, ohne Datenbankzugriff) und einen gemeinsamen Read-only-Prüfbefehl `run_all_postgres_etl.py`, der alle drei Pipelines gegen eine gemeinsame Engine in Abhängigkeitsreihenfolge ausführt (`shared/db_engine.database_engine`). Der Prüfbefehl besitzt weder `--execute` noch eine Autorisierung noch ein Datensatzkennzeichen und kann daher nicht schreiben; die Stage-Ausgabe ist aggregiert. Verifiziert am 18.12.2026 mit `--row-limit 5`: alle drei Stufen `ok`, `writes=0`, Exit-Code 0, Zielzeilenzahlen unverändert (person 1.640.060, visit_occurrence 1, visit_detail 0, care_site 9.838). Die VISIT_DETAIL-Stufe meldet dabei `approval_pending`, was die fehlende Fachfreigabe von einem technischen Fehler trennt.
 
