@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="640.116406pt" height="381.985256pt" viewBox="0 0 640.116406 381.985256" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-30T13:36:29.656667</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 381.985256 
+L 640.116406 381.985256 
+L 640.116406 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 203.066157 219.962392 
+C 210.697823 241.39798 224.075916 260.329421 241.733147 274.680342 
+C 259.390378 289.031263 280.65671 298.257092 303.199684 301.345954 
+C 325.742658 304.434815 348.706839 301.269497 369.573548 292.197167 
+C 390.440257 283.124836 408.41767 268.48976 421.534049 249.897091 
+C 434.650428 231.304422 442.408048 209.459694 443.956066 186.758804 
+C 445.504084 164.057915 440.783756 141.362291 430.312802 121.161156 
+C 419.841847 100.960021 404.017606 84.019944 384.575657 72.198888 
+C 365.133708 60.377832 342.811812 54.124369 320.058203 54.124369 
+L 320.058203 106.282321 
+C 333.255297 106.282321 346.201996 109.90933 357.478326 116.765542 
+C 368.754657 123.621755 377.932717 133.446999 384.00587 145.163657 
+C 390.079024 156.880316 392.816814 170.043777 391.918964 183.210293 
+C 391.021113 196.376809 386.521693 209.046751 378.914194 219.830499 
+C 371.306694 230.614247 360.879794 239.102592 348.777103 244.364544 
+C 336.674412 249.626495 323.355187 251.46238 310.280262 249.67084 
+C 297.205337 247.8793 284.870864 242.528319 274.62967 234.204785 
+C 264.388476 225.881251 256.629182 214.901015 252.202816 202.468374 
+z
+" style="fill: #2e8b57; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 320.058203 54.124369 
+C 300.168873 54.124369 280.567558 58.902525 262.909391 68.05537 
+C 245.251223 77.208216 230.047615 90.470668 218.582358 106.722847 
+C 207.1171 122.975026 199.722247 141.74624 197.022218 161.45145 
+C 194.32219 181.15666 196.395184 201.225168 203.066157 219.962392 
+L 252.202816 202.468374 
+C 248.333652 191.600784 247.131315 179.96105 248.697332 168.532028 
+C 250.263348 157.103006 254.552363 146.215702 261.202213 136.789438 
+C 267.852062 127.363174 276.670155 119.670952 286.911892 114.362302 
+C 297.153629 109.053651 308.522392 106.282321 320.058203 106.282321 
+z
+" style="fill: #e67e22; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="matplotlib.axis_1"/>
+   <g id="matplotlib.axis_2"/>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 20px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2e8b57" x="320.058203" y="168.375121" transform="rotate(-0 320.058203 168.375121)">4.092</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'" transform="translate(294.967578 178.726576)">von 5.883</text>
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'" transform="translate(298.683984 190.728529)">(69,6 %)</text>
+   </g>
+   <g id="patch_4">
+    <path d="M 515.350676 69.377219 
+Q 468.267321 93.58221 421.183966 117.787201 
+" style="fill: none; stroke: #555555; stroke-linecap: round"/>
+   </g>
+   <g id="text_3">
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: start" x="454.178651" y="64.059217" transform="rotate(-0 454.178651 64.059217)">übertragen: 4.092 (69,6 %)</text>
+   </g>
+   <g id="patch_5">
+    <path d="M 301.695279 330.472846 
+Q 272.993833 293.676912 244.292388 256.880977 
+" style="fill: none; stroke: #555555; stroke-linecap: round"/>
+   </g>
+   <g id="text_4">
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #8a4b10" transform="translate(230.380954 342.650786)">nicht geladen: 1.791 (30,4 %)</text>
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #8a4b10" transform="translate(186.152829 354.653521)">— dokumentierte Regelhalte, kein ETL-Fehler</text>
+   </g>
+   <g id="text_5">
+    <text style="font-weight: 700; font-size: 13px; font-family: 'DejaVu Sans'; text-anchor: middle" x="320.058203" y="17.077969" transform="rotate(-0 320.058203 17.077969)">CONDITION_OCCURRENCE: lid-11-Falldiagnosen (alle Jahre) geladen vs. nicht geladen</text>
+   </g>
+  </g>
+  <g id="text_6">
+   <text style="font-size: 7.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #555555" x="81.270203" y="373.055569" transform="rotate(-0 81.270203 373.055569)">Quelle: docs/condition_coverage_full_cohort_analysis.md (Messlauf 30.12.2026, Produktions-Pipeline) §1</text>
+  </g>
+ </g>
+</svg>

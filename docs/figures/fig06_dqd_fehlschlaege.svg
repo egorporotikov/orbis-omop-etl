@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="745.977pt" height="355.002469pt" viewBox="0 0 745.977 355.002469" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-30T13:36:28.420387</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 355.002469 
+L 745.977 355.002469 
+L 745.977 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 185.5745 294.916781 
+L 732.4145 294.916781 
+L 732.4145 23.260781 
+L 185.5745 23.260781 
+z
+" style="fill: #ffffff"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 185.5745 35.608781 
+L 604.8185 35.608781 
+L 604.8185 75.619061 
+L 185.5745 75.619061 
+z
+" clip-path="url(#pd60e8e0735)" style="fill: #9aa5a6"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 185.5745 104.592021 
+L 203.8025 104.592021 
+L 203.8025 144.602301 
+L 185.5745 144.602301 
+z
+" clip-path="url(#pd60e8e0735)" style="fill: #c0392b"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 185.5745 173.575262 
+L 203.8025 173.575262 
+L 203.8025 213.585541 
+L 185.5745 213.585541 
+z
+" clip-path="url(#pd60e8e0735)" style="fill: #e67e22"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 185.5745 242.558502 
+L 203.8025 242.558502 
+L 203.8025 282.568781 
+L 185.5745 282.568781 
+z
+" clip-path="url(#pd60e8e0735)" style="fill: #e67e22"/>
+   </g>
+   <g id="matplotlib.axis_1">
+    <g id="xtick_1">
+     <g id="line2d_1">
+      <defs>
+       <path id="m3f37bb8e92" d="M 0 0 
+L 0 3.5 
+" style="stroke: #000000; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#m3f37bb8e92" x="185.5745" y="294.916781" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_1">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle" x="185.5745" y="309.514437" transform="rotate(-0 185.5745 309.514437)">0</text>
+     </g>
+    </g>
+    <g id="xtick_2">
+     <g id="line2d_2">
+      <g>
+       <use xlink:href="#m3f37bb8e92" x="276.7145" y="294.916781" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_2">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle" x="276.7145" y="309.514437" transform="rotate(-0 276.7145 309.514437)">5</text>
+     </g>
+    </g>
+    <g id="xtick_3">
+     <g id="line2d_3">
+      <g>
+       <use xlink:href="#m3f37bb8e92" x="367.8545" y="294.916781" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_3">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle" x="367.8545" y="309.514437" transform="rotate(-0 367.8545 309.514437)">10</text>
+     </g>
+    </g>
+    <g id="xtick_4">
+     <g id="line2d_4">
+      <g>
+       <use xlink:href="#m3f37bb8e92" x="458.9945" y="294.916781" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_4">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle" x="458.9945" y="309.514437" transform="rotate(-0 458.9945 309.514437)">15</text>
+     </g>
+    </g>
+    <g id="xtick_5">
+     <g id="line2d_5">
+      <g>
+       <use xlink:href="#m3f37bb8e92" x="550.1345" y="294.916781" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_5">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle" x="550.1345" y="309.514437" transform="rotate(-0 550.1345 309.514437)">20</text>
+     </g>
+    </g>
+    <g id="xtick_6">
+     <g id="line2d_6">
+      <g>
+       <use xlink:href="#m3f37bb8e92" x="641.2745" y="294.916781" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_6">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle" x="641.2745" y="309.514437" transform="rotate(-0 641.2745 309.514437)">25</text>
+     </g>
+    </g>
+    <g id="xtick_7">
+     <g id="line2d_7">
+      <g>
+       <use xlink:href="#m3f37bb8e92" x="732.4145" y="294.916781" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_7">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle" x="732.4145" y="309.514437" transform="rotate(-0 732.4145 309.514437)">30</text>
+     </g>
+    </g>
+    <g id="text_8">
+     <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle" x="458.9945" y="324.275062" transform="rotate(-0 458.9945 324.275062)">Fehlgeschlagene Checks (Summe 26)</text>
+    </g>
+   </g>
+   <g id="matplotlib.axis_2">
+    <g id="ytick_1">
+     <g id="line2d_8">
+      <defs>
+       <path id="m3feb212d4a" d="M 0 0 
+L -3.5 0 
+" style="stroke: #000000; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#m3feb212d4a" x="185.5745" y="55.613921" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_9">
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(71.130625 54.11646)">cdmTable-Checks auf 23</text>
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(62.64275 64.678866)">nicht installierten Tabellen</text>
+     </g>
+    </g>
+    <g id="ytick_2">
+     <g id="line2d_9">
+      <g>
+       <use xlink:href="#m3feb212d4a" x="185.5745" y="124.597161" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_10">
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(70.943625 123.0997)">isStandardValidConcept:</text>
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(31.114 133.662106)">condition_type_concept_id 32020</text>
+     </g>
+    </g>
+    <g id="ytick_3">
+     <g id="line2d_10">
+      <g>
+       <use xlink:href="#m3feb212d4a" x="185.5745" y="193.580401" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_11">
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(7.2 192.08294)">standardConceptRecordCompleteness:</text>
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(61.87825 202.645347)">admitted_from_concept_id</text>
+     </g>
+    </g>
+    <g id="ytick_4">
+     <g id="line2d_11">
+      <g>
+       <use xlink:href="#m3feb212d4a" x="185.5745" y="262.563642" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_12">
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(7.2 261.066181)">standardConceptRecordCompleteness:</text>
+      <text style="font-size: 8.8px; font-family: 'DejaVu Sans'" transform="translate(64.943125 271.628587)">discharged_to_concept_id</text>
+     </g>
+    </g>
+   </g>
+   <g id="patch_7">
+    <path d="M 185.5745 294.916781 
+L 185.5745 23.260781 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 732.4145 294.916781 
+L 732.4145 23.260781 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 185.5745 294.916781 
+L 732.4145 294.916781 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 185.5745 23.260781 
+L 732.4145 23.260781 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="text_13">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: start" x="610.2869" y="58.081694" transform="rotate(-0 610.2869 58.081694)">23</text>
+   </g>
+   <g id="text_14">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: start" x="209.2709" y="127.064935" transform="rotate(-0 209.2709 127.064935)">1</text>
+   </g>
+   <g id="text_15">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: start" x="209.2709" y="196.048175" transform="rotate(-0 209.2709 196.048175)">1</text>
+   </g>
+   <g id="text_16">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: start" x="209.2709" y="265.031415" transform="rotate(-0 209.2709 265.031415)">1</text>
+   </g>
+   <g id="text_17">
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'DejaVu Sans'; fill: #ffffff" transform="translate(190.1315 53.014175)">CDM-Katalog prüft 23 CDM-Tabellen, die im</text>
+    <text style="font-weight: 700; font-size: 7.8px; font-family: 'DejaVu Sans'; fill: #ffffff" transform="translate(190.1315 62.376308)">Testschema nicht existieren — Struktur-, kein Datenbefund</text>
+   </g>
+   <g id="text_18">
+    <text style="font-size: 7.6px; font-family: 'DejaVu Sans'; fill: #333333" transform="translate(216.5621 122.010638)">4.092/4.092 Zeilen: Concept 32020 trägt im installierten</text>
+    <text style="font-size: 7.6px; font-family: 'DejaVu Sans'; fill: #333333" transform="translate(216.5621 131.132716)">Subset kein standard_concept='S' — Vokabular-Artefakt</text>
+   </g>
+   <g id="text_19">
+    <text style="font-size: 7.6px; font-family: 'DejaVu Sans'; fill: #333333" transform="translate(216.5621 190.993878)">747/747 Zeilen mit 0 statt NULL bei fehlender Quelle —</text>
+    <text style="font-size: 7.6px; font-family: 'DejaVu Sans'; fill: #333333" transform="translate(216.5621 200.115956)">dokumentierte Vertragsentscheidung (17-Spalten-Contract)</text>
+   </g>
+   <g id="text_20">
+    <text style="font-size: 7.6px; font-family: 'DejaVu Sans'; fill: #333333" transform="translate(216.5621 259.977118)">wie admitted_from — DQD-Metrik wertet 0 als</text>
+    <text style="font-size: 7.6px; font-family: 'DejaVu Sans'; fill: #333333" transform="translate(216.5621 269.099196)">Lücke, der Projekt-Contract schreibt 0 vor</text>
+   </g>
+   <g id="text_21">
+    <text style="font-weight: 700; font-size: 13px; font-family: 'DejaVu Sans'; text-anchor: middle" x="458.9945" y="17.260781" transform="rotate(-0 458.9945 17.260781)">Ursachen der 26 DQD-Fehlschläge: 23 Struktur-Checks vs. 3 reale Befunde</text>
+   </g>
+  </g>
+  <g id="text_22">
+   <text style="font-size: 7.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #555555" x="104.4305" y="346.072781" transform="rotate(-0 104.4305 346.072781)">Quelle: docs/omop_dqd_100_patients_report.md (OHDSI DQD 2.9.1, CDM-5.4-Katalog, Messlauf 30.12.2026) §4–§5</text>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="pd60e8e0735">
+   <rect x="185.5745" y="23.260781" width="546.84" height="271.656"/>
+  </clipPath>
+ </defs>
+</svg>

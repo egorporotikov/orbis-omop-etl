@@ -2144,6 +2144,234 @@ Signaturfeld gesetzt, kein Commit.
   CD-D4/CD-D5/CD-D6a. Optionen priorisiert im Dossier §7 — ohne Votum, ohne
   Freigabe. Regression: keine Repo-Code-Änderung, Testsuite nicht betroffen.
 
+## Z-Code Domain-Routing-Analyse der 318 CD-D4-Ausschlüsse (Stand 30.12.2026, siebenundfünfzigster Schritt)
+
+* **Auftrag und Grundlage:** read-only-Untersuchung aller 78 CD-D4-Paare aus
+  `docs/condition_coverage_2020_analysis.md` §4 (318 Case-Diagnosen, 301 Z-Zeilen)
+  mit der produktiven Vocabulary-Engine gegen das installierte `dev_omop`-Vokabular
+  (ICD10GM 2026, `as_of` 30.12.2026); keine Mapping-/Registry-/Freige-Änderung,
+  kein Loader, keine Commits aus der Analyse. Dossier:
+  `docs/z_code_domain_routing_review.md`.
+* **Kernbefund:** CD-D4 ist hier fast vollständig ein Domain-Routing-Problem —
+  76/78 Paare haben ein gültiges, standardisiertes `Maps to`-Ziel, das nur außerhalb
+  der Condition-Domäne liegt; 0 fehlende und 0 abgelaufene `Maps to`-Beziehungen;
+  echte Vokabularücke nur bei E66.22/E66.82 (deprecated Sources, 3 Schlüssel).
+  99,1 % (315/318) wären in anderer Zieltabelle routingfähig — keine CONDITION-Zeile
+  wird befördert, CD-D4 bleibt unverändert.
+* **Domain-Verteilung (Paare/Schlüssel/Codes):** Observation 54/172/53
+  (24 Ziele), Measurement 3/94/3 (Z11 allein 91 Schlüssel → `4085922 Infection
+  screening`), Procedure 17/45/17 (14 Ziele), domänenmehrdeutig Z03.1 2/4,
+  kein Ziel 2/3. 307 Schlüssel laufen auf genau ein Ziel; größter Fan-in:
+  `1340204 History of event` mit 28 Paaren/100 Schlüsseln (Flattening-Risiko).
+* **Bewertung und Empfehlung (ohne Votum-Wirkung):** potenziell zusätzlich
+  abbildbar sind Observations 172 + Measurement 94 + Procedure 45 Schlüssel;
+  empfohlene Prüf-Reihenfolge MEASUREMENT → OBSERVATION → PROCEDURE; jede
+  Zieltabelle braucht eigene Scope-Entscheidung, eigenes Regeldossier und
+  namentliche Zielannahmen — CD-Freigaben gelten nicht domainübergreifend.
+  Kein Loader implementiert (Owner-Anweisung: nur Analyse).
+* **Sicherheit:** ausschließlich Lesezugriffe auf `concept`/`concept_relationship`
+  über die Read-only-Verbindung; keine Patiententabelle berührt; Ausgabe nur
+  Aggregat + Vokabular-Metadaten. Regression: keine Repo-Code-Änderung.
+
+## Domain-Routing-Entscheidung Option A dokumentiert (Stand 30.12.2026, achtundfünfzigster Schritt)
+
+* **Entscheidung des Inhabers (30.12.2026, im Auftrag mitgeteilt, in
+  `docs/z_code_domain_routing_review.md` §8 dokumentiert):** **Option A** —
+  Z-Codes mit Standard-Zielen außerhalb der Condition-Domäne werden vorerst
+  **nicht** in zusätzliche OMOP-Tabellen geladen.
+* **Festgehaltene Messwerte (2020-Umfang, Schlüsselgranularität):** 318
+  CD-D4-ausgeschlossene Case-Diagnosen; davon 315 mit gültigem Standard-Ziel
+  außerhalb Condition (Observation 172, Measurement 94, Procedure 45,
+  domänenmehrdeutig 4) und 3 ohne gültiges Standard-Ziel (E66.22/E66.82,
+  deprecated Sources).
+* **Konsequenzen:** CONDITION_OCCURRENCE-Pipeline unverändert; CD-D4
+  vollständig beibehalten; **keine** Loader für OBSERVATION, MEASUREMENT oder
+  PROCEDURE_OCCURRENCE (und kein Loader aus CONDITION-Freigaben ableitbar); die
+  318 Datensätze bleiben regelkonform `excluded`
+  (`excluded_cd_d4_no_valid_condition_concept`). Die Analyse in
+  `docs/z_code_domain_routing_review.md` §7 (Loader-Empfehlung) ist als
+  unbeamtet archiviert gekennzeichnet.
+* **Zukünftige Erweiterung:** eine Öffnung der zusätzlichen Domains wäre eine
+  neue Scope-Entscheidung je Zieltabelle mit eigenem, namentlich zu
+  signierendem Regeldossier; die Dossier-Zahlen bleiben die Messgrundlage.
+* **Sicherheit:** keine Registry-/Mapping-/Freige-Änderung, keine
+  Datenbank-Schreiboperation, keine Commits; Repo-Effekt dieses Schritts sind
+  ausschließlich Dokumentation (`z_code_domain_routing_review.md` §8 +
+  Verweise). Vollständige Regression nach den Doc-Änderungen: **820 passed,
+  15 skipped** (29.12.-Baseline bestätigt; Suite ist datbankfrei und von der
+  Entscheidung unberührt).
+
+## OHDSI Data Quality Dashboard über der isolierten 100-Patienten-Test-CDM ausgeführt (Stand 30.12.2026, neunundfünfzigster Schritt)
+
+* **Was:** Erstmaliger offizieller DQD-Durchlauf (DataQualityDashboard 2.9.1,
+  CDM-5.4-Katalog, R 4.6.1 + Corretto 21 + DatabaseConnector 8.0.0, jeweils
+  portable im Benutzerprofil, keine Systeminstallation) über die isolierte
+  Container-CDM `omop_etl_2020` aus dem 100-Patienten-Test.
+  Ergebnisbericht: `docs/omop_dqd_100_patients_report.md`.
+* **Vorbereitung (abgestimmte Planungsschritte, nur im Container):**
+  `dev_omop.cdm_source` angelegt und mit einer nicht-PHI-Metadatenzeile gefüllt
+  (DQD-Voraussetzung; `cdm_version_concept_id` 0, da das Subset den
+  CDM-5.4-Concept nicht enthält; `vocabulary_version` der Subset-Zeile `None`:
+  `v5.0 29-AUG-26`) und Ergebnis-Schema `dqd_results` für den DQD.
+  DQD selbst las `dev_omop` nur und schrieb nur nach `dqd_results`
+  (`dqdashboard_results`, 2.384 Zeilen). Verbindungswache: DB-Name +
+  Container-Adresse; der Datalake wurde für diesen Schritt nie verbunden.
+* **Messwerte (2.384 Checks, 161 s):** 409 ausgeführte Checks bestanden,
+  26 fehlgeschlagen, 588 nicht anwendbar, 1.361 Fehler durch fehlende
+  Tabellen/Abhängigkeiten; DQD-Overview 98,91 % „not failed“. 23 der 26
+  Fehlschläge sind `cdmTable`-Checks der 23 nicht installierten Tabellen —
+  die Hauptgrenze der Runde sind die 26 fehlenden Tabellen (81,8 % der Checks
+  nicht ausführbar). **Alle 813 Plausibilitäts-Checks ohne Fehlschlag**;
+  PERSON, VISIT_DETAIL, CARE_SITE, LOCATION, PROVIDER fehlerfrei.
+* **Die drei realen Befunde (reine Messprotokolle, ohne Befundaufwertung):**
+  (1) `isStandardValidConcept` auf `condition_type_concept_id` 4.092/4.092:
+  Concept **32020** trägt im installierten Subset `standard_concept = NULL`
+  (Vokabular-Installationsartefakt; Zuordnung selbst korrekt, alle
+  Condition-Ziele sind Standard `S`), (2)/(3)
+  `standardConceptRecordCompleteness` `admitted_from`/`discharged_to` je
+  747/747: vertragsgemäßes 0 statt NULL in nicht obligatorischen Feldern ohne
+  Quellwert — Design-/Politikdifferenz zum DQD-Maßstab, keine
+  Datenunvollständigkeit aus Quellicht.
+* **Einordnung:** DQD und der projekt-eigenen Post-Load-Validator sind
+  komplementär und widerspruchsfrei; keiner der Befunde ändert eine Regel,
+  ein Mapping oder eine Freigabe. Für §5.1 wäre eine
+  Vokabular-Auffrischungsprüfung eine Betreiber-/Inhaber-Entscheidung
+  (Pins Approvals an installierte Vokabular-Strings, daher bewusst nicht
+  empfohlen).
+* **Sicherheit:** keine Schreiboperation auf ORBIS oder dem realen
+  `dev_omop`, keine Registry-/Mapping-/Freige-Änderung, keine Signaturen,
+  keine Commits; Repo-Effekt sind ausschließlich Dokumentation.
+
+## Table-Level Data Quality Audit über den fünf Domänentabellen der Testkohorte (Stand 30.12.2026, sechzigster Schritt)
+
+* **Was:** Table-Level-Audit (DQD-Auswertung + read-only SQL-Profiling aller
+  75 Zielspalten + Beziehungsprüfung + Source-to-Target-Coverage) über PERSON,
+  VISIT_OCCURRENCE, VISIT_DETAIL, CONDITION_OCCURRENCE und CARE_SITE der
+  isolierten 100-Patienten-Container-CDM. Bericht:
+  `docs/omop_table_level_quality_audit.md`. Voraussetzungen (Container,
+  DB-Identität, DQD-Artefakte von Schritt 59) vorab geprüft und vorhanden —
+  keine Neuerstellung; jede Transaktion explizit `READ ONLY`; Datalake nie
+  verbunden.
+* **Ergebniskern — 0 echte ETL-Fehler:** 0 Pflichtfeld-verletzungen (Pflicht-
+  menge aus dem offiziellen DQD-5.4-Feldkatalog), 0 Orphans über alle fünf
+  geprüften Eltern-Kind-Beziehungen (durch 39 installierte FK-Constraints
+  doppelt belegt), 0 ungültige Concept-Referenzen an 838 Condition-Zielen und
+  den Visit/Detail-/Gender-Concepts, 0 DQD-Plausibilitätsfehler. Die DQD-
+  Fehlschläge je Tabelle: PERSON 0/85, VISIT_OCCURRENCE 2/103 (0-vs-NULL-
+  Politikfelder), VISIT_DETAIL 0/112, CONDITION_OCCURRENCE 1/303 (32020-
+  Subset-Artefakt), CARE_SITE 0/22; alle aufgelöst und ohne Widerspruch zum
+  projekt-eigenen Validator.
+* **Coverage im freigegebenen Scope jeweils 100 %:** PERSON 100/100
+  Quellpersonen; lid-11-Abschlussfälle 747/747 geladen (0 Besuche ohne
+  Quell-auflösung, 0 lid-Abweichungen); decision-A-Detailkandidaten mit
+  vollständigen Zeiten 2.902/2.902 — 8 Kandidaten ohne `beginn`/`ende` bleiben
+  dokumentiert Pending; CONDITION 4.092 von 5.883 Case-Diagnosen (Differenz =
+  dokumentierte CD-Halte/Ausschlüsse; 2020-Schnitt je Grund auditiert,
+  Ganz-Kohorten-Aufschlüsselung bewusst nicht erneut gemessen); CARE_SITE 9.840
+  ↔ orgaebene 9.849 = dokumentierte Snapshot-Drift von 9 Zeilen (Lader
+  verboten; Reconciliation-Runner ist der einzige Beurteilungspfad).
+  Unclassifizierte lid 10 (61)/12 (66)/13 (32) bleiben Scope-pending, kein
+  Befund.
+* **Sicherheit:** keine Daten-/DDL-/Mapping-/Registry-/Freige-Änderung, keine
+  neuen Tabellen, keine Signaturen, keine Commits; Bericht enthält nur
+  Aggregate und Concept-Metadaten, keine Patienten-Kennungen oder
+  Zeilenstichproben. Repo-Effekt: ausschließlich Dokumentation.
+
+## Vollständige Ursachenanalyse der 1.791 nicht geladenen lid-11-Falldiagnosen der Testkohorte (Stand 30.12.2026, einundsechzigster Schritt)
+
+* **Anlass und Auftrag:** Der Table-Level-Audit (sechzigster Schritt) wies für
+  CONDITION_OCCURRENCE 4.092 geladene von 5.883 lid-11-Falldiagnosen der
+  100-Patienten-Kohorte aus; die 1.791 Differenz war nur im 2020-Jahresschnitt
+  (425) nach Gründen aufgeschlüsselt. Diese Lücke schließt die vorliegende
+  Vollständig-Zählung über alle Behandlungsjahre in
+  `docs/condition_coverage_full_cohort_analysis.md` — rein lesende Messung mit
+  der unveränderten Produktions-Pipeline (Transform → CD-D13 → Validator) gegen
+  die isolierte Container-Kopie; jede Transaktion `READ ONLY`, DB-Identität
+  vorab geprüft, der Datalake wurde nie verbunden; keine zweite Mapping-Engine.
+* **Kontrollzahlen:** 5.883 / 4.092 / 1.791 exakt reproduziert. Die
+  Rekonstitution der Kandidatenpopulation (6.323 Entscheidungsschlüssel minus
+  440 quellenunabhängig nachgemessene, vollständig stornierte Falldiagnosen
+  ohne aktive Klassifikationszeile — konstruktionsbedingt entscheidungslos nach
+  CD-D13-Design und nicht Teil des Bruttos) ist im Bericht dokumentiert;
+  keine Zählregel wurde stillschweigend geändert.
+* **Ursachenverteilung (Primärursache, disjunkt):** CD-D4 (kein gültiges
+  Standard-Condition-Ziel) 1.236 Schlüssel auf 538 Paaren; Titel-Gate CD-D6a
+  246 auf 164 Paaren; CD-D5 (echtes Mapping-Loch/Mehrdeutigkeit) 232 auf 135
+  Paaren; Vocabulary-Versionssperre CD-D2 50 Schlüssel — ausschließlich
+  Version 23 (die vier §17.6-Paare und das Owner-Package sind in dieser
+  Kohorte nicht vertreten; 7 der 43 Codes tauchen im unsignierten
+  66-Paare-Dossier auf, darunter die zurückgestellte I10-Trias); CD-D3
+  (Startdatum nicht ladbar) 27. CD-D8, CD-D13-Konflikte und technische Fehler:
+  0 (Dedup-Audit 0 Verletzungen, 0 Stufenfehler, Partitionsquersumme exakt).
+* **Z-Code- und Kapitelbild:** Z-Kapitel = 1.150 der 1.791 (64,2 %), davon 1.128
+  in CD-D4; die CD-D5-Löcher liegen dagegen in E (80) und C (67,
+  C77/C78/C79-Sekundärdiagnosen) und M (23); 108 CD-D4-Schlüssel sind keine
+  Z-Codes (R/I/E-dominiert). Größte Paare: Z11 (188 Schlüssel über Versionen),
+  Z92.2, Z74.x.
+* **OMOP-Domains der CD-D4-Ausschlüsse (installiertes Vokabular, read-only):**
+  1.179 der 1.236 hätten gültige Standard-Ziele — außerhalb Condition:
+  Observation 774, Measurement 200, Procedure 198, domänenmehrdeutig 7; echte
+  Vokabular-Lücken (deprecated Source ohne `Maps to`) 57 Schlüssel. Größter
+  gemessener Fan-in: `1340204 History of event` sammelt 479 Schlüssel,
+  `4085922 Infection screening` 188 — Option A (nicht laden) bleibt bindend,
+  ein späterer Observation-Loader müsste diese Struktur zuerst fachlich lösen.
+* **Versionsbild (Volltabelle im Bericht):** Versionen 10 und 20 kommen in der
+  Kohorte nicht vor (0 Schlüssel); alle gesperrten Schlüssel entfallen auf v23
+  (55 Schlüssel: 50 Sperre + 5 CD-D4). Verbesserungspotenzial: Gruppe A
+  (regelkonform ausgeschlossen, bleibt) 1.263 + 440 Storno-Schlüssel; Gruppe B
+  (nur nach Fachentscheidung) 528 = 50 v23 (Owner-Package, D1) + 246
+  Titel-Gate (nur Einzelpaar-Freigaben, 0 automatische Freigaben gemessen) +
+  232 CD-D5 (Zielentscheidung je Paar nötig); Gruppe C (technische Probleme):
+  keiner. Obergrenze des Freigabe-Potenzials 528 = 29,5 % der 1.791.
+* **Konsistenz:** 2020-Jahresscheibe rekonstituiert 1.355 Brutto / 930 geladen
+  / 425 nicht geladen (318 CD-D4 + 54 CD-D5 + 48 CD-D6a + 5 CD-D3) —
+  zahlenidentisch mit `docs/condition_coverage_2020_analysis.md`; keine
+  Doppelzählung, keine geladene Diagnose als fehlend klassifiziert, 0
+  „ungeklärt".
+* **Sicherheit:** keine Daten-/DDL-/Mapping-/Registry-/Freige-Änderung, keine
+  neuen Tabellen, keine Signaturen, keine Commits; Bericht enthält nur
+  Aggregate und Concept-Metadaten, keine Patienten-Kennungen. Repo-Effekt:
+  ausschließlich Dokumentation.
+
+## Technischer Jahresabschlussbericht 2026 mit Diagrammen und DQ-Auswertung (Stand 30.12.2026, zweiundsechzigster Schritt)
+
+* **Auftrag:** reine Dokumentations- und Analyseaufgabe — konsolidierender
+  Abschlussbericht für Vorgesetzte/wissenschaftliche Betreuung; keine ETL-,
+  Mapping-, Registry-, Vokabel-, Freige- oder Datenbank-Änderung, keine neuen
+  Loader, keine Commits; Datenzugriff nur gegen die isolierte Container-Kopie,
+  Identitätswache + jede Transaktion `READ ONLY` (tatsächlich wurde für diesen
+  Schritt **keine** neue Messung benötigt — alle Zahlen stammen aus den
+  vorhandenen, validierten Dossiers).
+* **Ergebnis:** `docs/omop_etl_final_report_2026.md` (18 Abschnitte:
+  Ziele, Architektur, Mapping-Disziplin, 100-Patienten-Integration, DQD,
+  Table-Level-Audit, Coverage, Testebenen, Einschränkungen, Prioritäten
+  A/B/C, Quellenverzeichnis) und einseitige `docs/omop_etl_2026_management_summary.md`
+  mit den Top-10-Ergebnissen.
+* **Diagramme:** 15 Motive (Architektur, Zieltabellen, Datenfluss, Coverage,
+  DQD-Donut/-Tabellen/-Fehlschlagaufteilung, Feldvollständigkeit,
+  referenzielle Integrität, Condition-Geladen/Nicht-Geladen, Ursachen,
+  ICD-Kapitel, CD-D4-Domänen, Coverage Ist vs. rechnerische Obergrenze) als
+  SVG+PNG unter `docs/figures/`; einheitliches Design, deutsche Beschriftung,
+  Prozentwerte mit korrektem Nenner, Quellenangabe je Bild; alle Bilder
+  visuell geprüft; auf Inhaber-Bitte anschließend Architektur- und
+   Datenflussbild entschärft (je Box maximal eine Kurzinfo, Regel-Details
+   stehen nur noch im Berichtstext — Zahlen unverändert); auf erneuten
+   Inhaber-Hinweis listet die CONDITION-Quellbox in `fig02_datenfluss` jetzt
+   die drei Quellentabellen einzeln (`orbis.diagnosen`,
+   `orbis.fall_diagnosen`, `orbis.fall_diag_arten`); matplotlib 3.11.2
+  wurde ausschließlich im `.venv`
+  installiert (keine Repo-Dependency-Änderung, keine requirements-Änderung).
+* **Zahldisziplin (QA-Punkte):** 5.883/4.092/1.791 · 100/747/2.902/4.092 ·
+  9.840 CARE_SITE als Identitätskarte · DQD 2.384/409/26/588/1.361 mit dem
+  ausdrücklichen Hinweis, dass 409/2.384 und 409/435 keine Qualitätsquoten
+  sind und der DQD keine Zertifizierung ist · 78,5 % als NICHT erreichte
+  rechnerische Obergrenze (528 nötige Fachfreigaben) · „100 % Gesamtqualität"
+  wird nirgends behauptet; Nullen sind als Politik-/Scope-/Dependency-Klassen
+  kategorisiert.
+* **Sicherheit:** keine PHI in Bericht oder Diagrammen (nur Aggregate und
+  Concept-Metadaten); Container bleibt stehen; Repo-Effekt: ausschließlich
+  Dokumentation + diese Fortschrittsnotiz.
+
 ## Tests und Verifikationsstand
 
 Der zuletzt berichtete vollständige Unit-Test-Baseline umfasst 820 bestandene Tests am 29.12.2026 (`python -m pytest tests`, inklusive 15 übersprungener Opt-in-Integrationstests: 11 PERSON-Lader- und 4 Single-Patient-Schreibmodus-PostgreSQL-Tests; `python -m unittest discover -s tests` ebenfalls, OK). Gegenüber der am elften Schritt berichteten Zahl von 459 kommen 34 synthetische Offline-Tests der CONDITION_OCCURRENCE-Readiness, 34 Tests des ausführlichen CONDITION-Regel-Nachweises, 28 Phase-3-Tests (Adapter, Transformer, Validator, Reporting), 14 Tests des CONDITION-Ketten-Runners, 21 Tests des ICD-Versionsvergleichs, 10 Tests des BfArM-Referenzparsers, 13 Stufe-A-Titel-Gate-Tests (Gate-Pflicht im Loader und im Regelwerk, Halte-Semantik inklusive Fail-closed, eigene Pending-Gründe, Referenzversion ungegatet), 7 Datums-Wache-Tests (Horizontzustände, eigener Pending-Grund, unverändertes Concept, inaktiv ohne Wörterbuch, Wörterbuch-Parsing), 7 Adapter-Tests, 12 Write-Modus-Tests, 14 Post-Load-Validierungstests, 8 Multi-Patient-Benchmark-Tests des Single-Patient-Schreibmodus, 17 Read-only-Scope-/Reflection-Cache-Tests, 7 Phase-2B-Wiederverwendungs-Tests, 6 Phase-2C-Bündel-Extraktor-Tests und 17 Mapping-Qualitätsanalyse-Tests sowie 13 VISIT-Scope-Analyse-Tests hinzu.

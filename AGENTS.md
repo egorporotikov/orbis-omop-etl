@@ -50,7 +50,8 @@ python validate_single_patient_omop.py --person-id <id>         # read-only post
 python run_multi_patient_omop_benchmark.py --limit 10          # read-only multi-patient benchmark (cap 1000),
                                                                 # deterministic cohort, aggregate-only, exit 0
 python run_visit_scope_quality_analysis.py --limit 50          # read-only VISIT-scope analysis of the 665 scope pendings
-                                                                # (runs against the isolated Docker copy; exit 0 only with full reconciliation)
+                                                                # (measured against the isolated Docker copy via DB_* env override;
+                                                                #  exit 0 only with full reconciliation)
 python run_condition_mapping_quality_analysis.py --limit 50    # read-only mapping-quality dossier of the same cohort
                                                                 # (~25 min at 50); exit 0 only with matching partition
                                                                 # + zero CD-D13 audit findings + zero recompute drift
@@ -74,6 +75,9 @@ python run_condition_mapping_quality_analysis.py --limit 50    # read-only mappi
 `DB_USER`, `DB_PASSWORD` are set; `SOURCE_SCHEMA`/`TARGET_SCHEMA` default to `orbis`/`dev_omop`,
 `METADATA_EXPORT_PATH` to `metadata/orbis_metadata.csv`. `.env.example` lists the variables.
 Only `run_vocabulary_validation.py` accepts `--schema` (defaults to `TARGET_SCHEMA`).
+Process-level `DB_*` / `SOURCE_SCHEMA` / `TARGET_SCHEMA` env vars OVERRIDE `.env` (verified by
+pointing the read-only analysis runners at a throwaway Docker copy on `127.0.0.1:55434`); use
+that only for isolated throwaway databases, never to widen exposure to a real one.
 
 - **Aggregate runs never write.** In every postgres runner the INSERT is reachable only from the
   single-record branch. Writes need `--execute` AND `--authorize-single-patient-load` /
@@ -289,7 +293,10 @@ absent on a fresh clone; tests do not depend on them.
   (`recompute_mismatches` fail-closes); the CD-D13 audit must mirror
   `apply_cd_d13_selection` group semantics — fully cancelled groups get NO decision by design, a
   grandfathered group marks ALL active rows grandfathered and needs >=1 member id in target, and
-  the constants matter (`DEDUP_STATE_*` differ from `DEDUP_REASON_*` strings). Simulation =
+   the constants matter (`DEDUP_STATE_*` differ from `DEDUP_REASON_*` strings). Decision-row
+   granularity inflates row counts: grandfather-spur rows of already-loaded groups land in
+   `excluded` as `grandfathered_group_already_loaded_cd_d13` (measured 2020: 2.588 decision rows
+   vs 1.355 keys) — count case-diagnoses on `selected` rows only. Simulation =
   `_rebase_case_target_flags` + real transform/CD-D13/validator against a hypothetical target view
   (global union of the run's new `visit_frame` ids, built before any simulation); it writes
   nothing. Parent lookup trap: a parent-absent candidate carries NO `visit_occurrence_id` (the
@@ -346,7 +353,66 @@ follow-up on the same cohort: the 425 unloaded 2020 case-diagnoses split exactly
 with invalid/out-of-domain `Maps to` targets, Z11 alone 91 keys — + CD-D3 5); CD-D8/CD-D13/version
 gates are 0 in scope, mapping coverage 935 vs load coverage 930, and the global-version-confirm
 simulation adds +0 (annual and whole-patient) — version locks are inert for this cohort; no
-approval, no registry change.
+approval, no registry change. `docs/z_code_domain_routing_review.md` is the unsigned 30.12.2026
+read-only follow-up on those 318 CD-D4 pairs: 76/78 pairs DO have a valid standard `Maps to`
+target, only outside the Condition domain (Observation 54 pairs/172 keys, Measurement 3/94 —
+Z11 alone 91 keys to `4085922 Infection screening` —, Procedure 17/45, Z03.1 spans two domains);
+0 missing `Maps to` edges, real vocabulary gaps only E66.22/E66.82 (deprecated source concepts,
+3 keys); biggest fan-in risk is `1340204 History of event` swallowing 28 codes/100 keys;
+CD-D4 stays unchanged, no CONDITION row is promoted, no OBSERVATION/MEASUREMENT/PROCEDURE loader
+exists or may be derived from CD approvals — each target table needs its own scope decision and
+its own signed rule dossier. Owner decision 30.12.2026 (**Option A**, recorded in that dossier §8):
+the out-of-domain Z-code targets (Observation 172 / Measurement 94 / Procedure 45 / domain-ambiguous 4
+of the 318) are NOT loaded for now; all 318 stay rule-conformingly `excluded` under CD-D4, the §7
+loader recommendation is archived uncommissioned, and opening any of those domains later requires a
+new per-table scope decision — until then never scaffold an OBSERVATION/MEASUREMENT/PROCEDURE loader.
+`docs/omop_dqd_100_patients_report.md` is the unsigned 30.12.2026 measurement record of the FIRST
+official OHDSI DQD run (DQD 2.9.1, CDM 5.4 catalog, portable user-scope R 4.6.1 + Corretto 21 +
+DatabaseConnector 8.0.0 — CRAN `downloadJdbcDrivers`, and DC8 needs `server="host/db"` + separate
+`port`, never `host:port/db`) over the isolated `omop_etl_2020` container only: the planned prep
+writes (`cdm_source` 1 metadata row + `dqd_results` schema) stay inside the container, the datalake
+was never connected for this step. Measured 2.384 checks: 409 executed-pass, 26 fail (23 are
+`cdmTable` on the 23 absent tables; 81.8 % of checks unrunnable = the 26-table scope limit), 588 N/A,
+1.361 dependency errors; all 813 plausibility checks clean; PERSON/VISIT_DETAIL/CARE_SITE/LOCATION/
+PROVIDER zero-fail. The only three real findings, neither a mapping nor a data change: (1)
+`isStandardValidConcept` 4.092/4.092 on `condition_type_concept_id` — installed-subset concept 32020
+carries `standard_concept` NULL (vocabulary-installation artifact; every condition TARGET is standard
+`S`; a vocabulary refresh would break the pinned approval strings — operator/owner call, not
+recommended); (2/3) `standardConceptRecordCompleteness` 747/747 on `admitted_from`/`discharged_to`
+because the contract writes 0 (not NULL) where no source exists — DQD-metric vs contract-policy
+difference, a NULL switch would be a 17-column contract change beyond agent authority. DQD and the
+project validator are complementary and contradiction-free.
+`docs/omop_table_level_quality_audit.md` is the unsigned 30.12.2026 per-table audit of the same
+isolated CDM (DQD breakdown per table + READ-ONLY profiling of all 75 target columns + relation
+checks + source-to-target coverage; every transaction `SET TRANSACTION READ ONLY`, container/DB
+identity asserted before any query, DQD artifacts reused, never recreated): **zero real ETL errors**
+— 0 required-column violations (DQD 5.4 catalog), 0 orphans on all five parent-child links (also
+DB-enforced by 39 installed FKs), 0 invalid concept references (838 condition targets, 9201/32817,
+genders), 0 DQD plausibility fails; per-table fails are exactly the DQD-report §5 policy/artifact
+findings (PERSON 0/85, VISIT_OCCURRENCE 2/103, VISIT_DETAIL 0/112, CONDITION 1/303, CARE_SITE 0/22).
+In-scope coverage measured 100 %: PERSON 100/100, lid-11 completed 747/747 (0 unresolved
+source-values, 0 lid mismatches), decision-A detail candidates with both dates 2,902/2,902 — the 8
+candidates lacking beginn/ende stay documented PENDING (never impute); CONDITION 4.092 loaded of
+5.883 cohort-wide lid-11 case-diagnoses — the 1.791 delta is documented CD hold/exclusion reasons and
+must NOT be reclassified as ETL failure (its all-years per-reason split was deliberately not
+re-measured); CARE_SITE 9.840 vs orgaebene 9.849 = 9-row documented snapshot drift (CARE_SITE stays
+loader-free; only `run_care_site_reconciliation.py` judges it); lid 10/12/13 completed-but-
+unclassified (61/66/32) stay scope-pending, not findings.
+`docs/condition_coverage_full_cohort_analysis.md` is the unsigned 30.12.2026 all-years cause census
+of exactly that CONDITION delta on the same container (5.883/4.092/1.791 reproduced; partition
+CD-D4 1.236 + CD-D6a 246 + CD-D5 232 + v23-version-block 50 + CD-D3 27 = 1.791, 0 CD-D8/conflicts;
+440 fully-cancelled case-diagnoses sit OUTSIDE the 5.883 gross by CD-D13 design — never mix them
+into coverage metrics; Z chapter 64,2 % of the delta but the CD-D5 gaps sit in E/C secondary
+neoplasms; 1.179 of the CD-D4 keys have out-of-domain standard targets incl. a 479-key fan-in on
+`1340204`, Option A unchanged; releasable-after-decision ceiling 528 = the D1 v23 package 50 +
+246 title-held (pair-by-pair only) + 232 CD-D5 target decisions; 2020 slice reconciles exactly with
+the 1355/930/425 dossier).
+`docs/omop_etl_final_report_2026.md` is the 30.12.2026 annual closing report (German, 18 sections, figures under `docs/figures/`
+SVG+PNG via a TEMP-only matplotlib script — matplotlib lives in `.venv` only, requirements files stay untouched) plus
+`docs/omop_etl_2026_management_summary.md` (one-pager, top-10); it re-states ONLY already-measured dossier numbers — never re-derive
+its percentages from anything else, and keep its guard-readings: DQD 409/2.384 and 409/435 are NOT quality rates (23 of 26 fails are
+absent-table checks; DQD is not a certification), CARE_SITE 9.840 is the loader-free identity map (never plot it as a cohort load),
+and 78.5 % condition coverage is a NOT-reached arithmetic ceiling gated on 528 named approvals (Option A unchanged).
 `docs/visit_scope_quality_50_patients.md` analyses the remaining 953 pendings
 (665 VISIT-scope parent-absent = 81 completed-but-lid-13 + 584 open/stornierte cases without
 entldat — promotable today: exactly 81, needs a lid-13 approval; the 584 stay excluded by missing
@@ -374,7 +440,11 @@ the Option-B pair-package as a RECOMMENDATION ONLY — every reviewer/date/decis
 open template, §17.6's four signed pairs stay disjoint and untouched. Standalone numbers in
 `README.md` go stale — trust command output over any doc. `docs/provenance_single_patient_findings.md` documents the two
 validator findings on pre-existing rows of patient 478695 as DOCUMENTED ONLY (no data or mapping
-change followed from it).
+change followed from it). `docs/quality_round_next_decisions.md` is the prioritized owner-decision
+queue D1–D8 (D1 63-pair signatures are the owner's personally, D2 lid-13, D3 open-case scope
+statement, D4 category-C target choice, D5 closing ids 10/20, D6 dagger-strip consideration,
+D7 operator questions incl. the 10518 writer, D8 commits only on owner instruction — exercised
+29.12.2026).
 
 - **PERSON** — implemented, one real record loaded and verified. `sex` catalog binding stays pending.
 - **VISIT_OCCURRENCE** — technically complete for the approved scope (completed cases `falltyp = 2`

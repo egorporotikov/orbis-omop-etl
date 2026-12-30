@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="579.9pt" height="500.199656pt" viewBox="0 0 579.9 500.199656" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-30T13:36:27.957773</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 500.199656 
+L 579.9 500.199656 
+L 579.9 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 392.251706 125.288301 
+C 382.321674 106.798522 367.562247 91.34216 349.549965 80.570197 
+C 331.537683 69.798234 310.937555 64.108369 289.95 64.108369 
+L 289.95 112.879441 
+C 302.122782 112.879441 314.070856 116.179562 324.51798 122.427301 
+C 334.965103 128.675039 343.525571 137.63973 349.28499 148.363802 
+z
+" style="fill: #2e8b57; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 395.773529 132.42195 
+C 395.227511 131.213333 394.660827 130.014159 394.073728 128.824956 
+C 393.486628 127.635753 392.879198 126.456695 392.251706 125.288301 
+L 349.28499 148.363802 
+C 349.648935 149.04147 350.001244 149.725324 350.341762 150.415061 
+C 350.68228 151.104799 351.010956 151.80032 351.327647 152.501318 
+z
+" style="fill: #c0392b; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 339.978465 285.022042 
+C 367.378481 271.941084 388.584041 248.621666 399.010342 220.105624 
+C 409.436642 191.589583 408.273907 160.091661 395.773529 132.42195 
+L 351.327647 152.501318 
+C 358.577866 168.54975 359.252252 186.818545 353.204998 203.357849 
+C 347.157744 219.897153 334.858519 233.422415 318.96651 241.009371 
+z
+" style="fill: #e67e22; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 289.95 64.108369 
+C 272.522282 64.108369 255.316078 68.031739 239.611046 75.586691 
+C 223.906013 83.141642 210.101387 94.136123 199.223844 107.752451 
+C 188.346301 121.36878 180.672356 137.260818 176.772737 154.246644 
+C 172.873118 171.232471 172.846955 188.880293 176.696194 205.877608 
+C 180.545433 222.874922 188.172223 238.789644 199.009346 252.438164 
+C 209.846469 266.086685 223.618436 277.122048 239.300999 284.723532 
+C 254.983562 292.325016 272.178058 296.299385 289.605699 296.351058 
+C 307.03334 296.402732 324.251101 292.530395 339.978465 285.022042 
+L 318.96651 241.009371 
+C 309.844639 245.364216 299.858337 247.610171 289.750305 247.580201 
+C 279.642273 247.55023 269.669466 245.245096 260.573579 240.836235 
+C 251.477693 236.427374 243.489952 230.026864 237.204421 222.110722 
+C 230.91889 214.19458 226.495351 204.964042 224.262792 195.105599 
+C 222.030234 185.247157 222.045408 175.01142 224.307187 165.159641 
+C 226.568967 155.307861 231.019854 146.090479 237.328829 138.193009 
+C 243.637804 130.295538 251.644488 123.918739 260.753406 119.536867 
+C 269.862325 115.154995 279.841924 112.879441 289.95 112.879441 
+z
+" style="fill: #9aa5a6; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="matplotlib.axis_1"/>
+   <g id="matplotlib.axis_2"/>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 21px; font-family: 'DejaVu Sans'; text-anchor: middle" x="289.95" y="173.262673" transform="rotate(-0 289.95 173.262673)">2.384</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: middle" x="289.95" y="194.164561" transform="rotate(-0 289.95 194.164561)">Checks (CDM-5.4-Katalog)</text>
+   </g>
+   <g id="patch_6">
+    <path d="M 446.802973 95.860638 
+Q 415.697569 113.174159 384.592165 130.48768 
+" style="fill: none; stroke: #555555; stroke-linecap: round"/>
+   </g>
+   <g id="text_3">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(438.585648 78.253265)">bestanden</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(438.585648 89.655121)">409 (17,2 %)</text>
+   </g>
+   <g id="patch_7">
+    <path d="M 434.594945 189.549128 
+Q 420.167992 188.449133 405.74104 187.349137 
+" style="fill: none; stroke: #555555; stroke-linecap: round"/>
+   </g>
+   <g id="text_4">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(438.585648 189.730001)">fehlgeschlagen</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(438.585648 201.131857)">26 (1,1 %)</text>
+   </g>
+   <g id="patch_8">
+    <path d="M 195.931747 284.136735 
+Q 230.332741 287.815221 264.733736 291.493707 
+" style="fill: none; stroke: #555555; stroke-linecap: round"/>
+   </g>
+   <g id="text_5">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(101.833008 275.659985)">nicht anwendbar</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(101.833008 287.061841)">588 (24,7 %)</text>
+   </g>
+   <g id="patch_9">
+    <path d="M 164.734439 87.887807 
+Q 184.714359 101.561469 204.694279 115.235131 
+" style="fill: none; stroke: #555555; stroke-linecap: round"/>
+   </g>
+   <g id="text_6">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(86.7372 70.124011)">Abhängigkeits-</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans'" transform="translate(86.7372 81.526609)">fehler 1.361 (57,1 %)</text>
+   </g>
+   <g id="text_7">
+    <text style="font-weight: 700; font-size: 13px; font-family: 'DejaVu Sans'; text-anchor: middle" x="289.95" y="17.077969" transform="rotate(-0 289.95 17.077969)">OHDSI-DQD 2.9.1 — Ergebnisverteilung (100-Patienten-Test-CDM, Lauf 161 s)</text>
+   </g>
+  </g>
+  <g id="text_8">
+   <g id="patch_10">
+    <path d="M 90.877063 454.014691 
+L 489.022938 454.014691 
+L 489.022938 416.451965 
+L 90.877063 416.451965 
+z
+" style="fill: #fdf1ef; stroke: #c0392b; stroke-linejoin: miter"/>
+   </g>
+   <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; fill: #7a2a20" transform="translate(117.413031 427.521484)">NUR 435 Checks waren überhaupt ausführbar — 409/2.384 und 409/435 sind KEINE</text>
+   <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; fill: #7a2a20" transform="translate(94.895063 437.363727)">allgemeine Qualitätsquote; 1.949 Checks (81,8 %) scheitern am teil-installierten CDM-Umfang,</text>
+   <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; fill: #7a2a20" transform="translate(123.377891 447.205969)">nicht an Daten. DQD ist ein unabhängiges OHDSI-Werkzeug, keine Zertifizierung.</text>
+  </g>
+  <g id="text_9">
+   <text style="font-size: 7.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #555555" x="28.878" y="491.269969" transform="rotate(-0 28.878 491.269969)">Quelle: docs/omop_dqd_100_patients_report.md (OHDSI DQD 2.9.1, CDM-5.4-Katalog, Messlauf 30.12.2026)</text>
+  </g>
+ </g>
+</svg>

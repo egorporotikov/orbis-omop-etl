@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="592.926516pt" height="331.988456pt" viewBox="0 0 592.926516 331.988456" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-30T13:36:31.679490</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 331.988456 
+L 592.926516 331.988456 
+L 592.926516 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 78.408 289.189969 
+L 558.288 289.189969 
+L 558.288 23.077969 
+L 78.408 23.077969 
+z
+" style="fill: #ffffff"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 100.220727 289.189969 
+L 245.638909 289.189969 
+L 245.638909 87.870456 
+L 100.220727 87.870456 
+z
+" clip-path="url(#p77003b8152)" style="fill: #2e8b57"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 391.057091 289.189969 
+L 536.475273 289.189969 
+L 536.475273 62.127012 
+L 391.057091 62.127012 
+z
+" clip-path="url(#p77003b8152)" style="fill: url(#hc4bd00bea8); stroke: #7c8a8e; stroke-linejoin: miter"/>
+   </g>
+   <g id="matplotlib.axis_1">
+    <g id="xtick_1">
+     <g id="line2d_1">
+      <defs>
+       <path id="mbb88e988e0" d="M 0 0 
+L 0 3.5 
+" style="stroke: #000000; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#mbb88e988e0" x="172.929818" y="289.189969" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_1">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'" transform="translate(155.986849 304.789383)">aktuell</text>
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'" transform="translate(131.107943 316.791336)">(IST 30.12.2026)</text>
+     </g>
+    </g>
+    <g id="xtick_2">
+     <g id="line2d_2">
+      <g>
+       <use xlink:href="#mbb88e988e0" x="463.766182" y="289.189969" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_2">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'" transform="translate(401.721651 304.789383)">theoretische Obergrenze</text>
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'" transform="translate(423.420869 316.792117)">(NICHT erreicht)</text>
+     </g>
+    </g>
+   </g>
+   <g id="matplotlib.axis_2">
+    <g id="ytick_1">
+     <g id="line2d_3">
+      <defs>
+       <path id="m6824c42512" d="M 0 0 
+L -3.5 0 
+" style="stroke: #000000; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#m6824c42512" x="78.408" y="289.189969" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_3">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: end" x="71.408" y="292.988797" transform="rotate(-0 71.408 292.988797)">0</text>
+     </g>
+    </g>
+    <g id="ytick_2">
+     <g id="line2d_4">
+      <g>
+       <use xlink:href="#m6824c42512" x="78.408" y="231.339534" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_4">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: end" x="71.408" y="235.138362" transform="rotate(-0 71.408 235.138362)">20</text>
+     </g>
+    </g>
+    <g id="ytick_3">
+     <g id="line2d_5">
+      <g>
+       <use xlink:href="#m6824c42512" x="78.408" y="173.489099" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_5">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: end" x="71.408" y="177.287927" transform="rotate(-0 71.408 177.287927)">40</text>
+     </g>
+    </g>
+    <g id="ytick_4">
+     <g id="line2d_6">
+      <g>
+       <use xlink:href="#m6824c42512" x="78.408" y="115.638664" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_6">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: end" x="71.408" y="119.437493" transform="rotate(-0 71.408 119.437493)">60</text>
+     </g>
+    </g>
+    <g id="ytick_5">
+     <g id="line2d_7">
+      <g>
+       <use xlink:href="#m6824c42512" x="78.408" y="57.78823" style="stroke: #000000; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_7">
+      <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: end" x="71.408" y="61.587058" transform="rotate(-0 71.408 61.587058)">80</text>
+     </g>
+    </g>
+    <g id="text_8">
+     <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle" x="52.040422" y="156.133969" transform="rotate(-90 52.040422 156.133969)">Coverage der lid-11-Falldiagnosen (%)</text>
+    </g>
+   </g>
+   <g id="line2d_8">
+    <path d="M 78.408 62.127012 
+L 558.288 62.127012 
+" clip-path="url(#p77003b8152)" style="fill: none; stroke-dasharray: 1,1.65; stroke-dashoffset: 0; stroke: #7c8a8e"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 78.408 289.189969 
+L 78.408 23.077969 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 558.288 289.189969 
+L 558.288 23.077969 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 78.408 289.189969 
+L 558.288 289.189969 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 78.408 23.077969 
+L 558.288 23.077969 
+" style="fill: none; stroke: #444444; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="text_9">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="172.929818" y="187.951708" transform="rotate(-0 172.929818 187.951708)">4.092 / 5.883</text>
+   </g>
+   <g id="text_10">
+    <text style="font-weight: 700; font-size: 13px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="172.929818" y="98.283534" transform="rotate(-0 172.929818 98.283534)">69,6 %</text>
+   </g>
+   <g id="text_11">
+    <text style="font-weight: 700; font-size: 13px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #33474b" x="463.766182" y="98.283534" transform="rotate(-0 463.766182 98.283534)">78,5 %</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 8.6px; font-family: 'DejaVu Sans'; fill: #33474b" transform="translate(403.932354 132.199693)">entspricht 4.620 von 5.883:</text>
+    <text style="font-size: 8.6px; font-family: 'DejaVu Sans'; fill: #33474b" transform="translate(392.673072 142.522044)">+528 Schlüssel ERFORDERN erst</text>
+    <text style="font-size: 8.6px; font-family: 'DejaVu Sans'; fill: #33474b" transform="translate(421.897619 152.844396)">fachliche Freigaben</text>
+    <text style="font-size: 8.6px; font-family: 'DejaVu Sans'; fill: #33474b" transform="translate(381.759807 163.166748)">(50 v23-Package D1 + 246 Titel-Gate-</text>
+    <text style="font-size: 8.6px; font-family: 'DejaVu Sans'; fill: #33474b" transform="translate(374.078932 173.489099)">Einzelpaare + 232 CD-D5-Zielentscheide)</text>
+   </g>
+   <g id="text_13">
+    <g id="patch_9">
+     <path d="M 133.371375 59.102053 
+L 503.324625 59.102053 
+L 503.324625 33.349569 
+L 133.371375 33.349569 
+z
+" style="fill: #ffffff; opacity: 0.97; stroke: #c0392b; stroke-linejoin: miter"/>
+    </g>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; fill: #7a2a20" transform="translate(136.406016 43.435088)">Die 78,5 % sind eine reine Additionsrechnung und KEIN Ergebnis — 1.263 CD-D4/CD-D3-</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; fill: #7a2a20" transform="translate(136.405375 53.27733)">Schlüssel bleiben regelkonform ausgeschlossen (Option A: keine neuen Domain-Loader).</text>
+   </g>
+   <g id="text_14">
+    <text style="font-weight: 700; font-size: 13px; font-family: 'DejaVu Sans'; text-anchor: middle" x="318.348" y="17.077969" transform="rotate(-0 318.348 17.077969)">CONDITION-Coverage: gemessener Ist-Wert vs. rechnerische Obergrenze</text>
+   </g>
+  </g>
+  <g id="text_15">
+   <text style="font-size: 7.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #555555" x="7.2" y="323.058769" transform="rotate(-0 7.2 323.058769)">Quelle: docs/condition_coverage_full_cohort_analysis.md (Messlauf 30.12.2026, Produktions-Pipeline) §1/§6</text>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p77003b8152">
+   <rect x="78.408" y="23.077969" width="479.88" height="266.112"/>
+  </clipPath>
+ </defs>
+ <defs>
+  <pattern id="hc4bd00bea8" patternUnits="userSpaceOnUse" x="0" y="0" width="72" height="72">
+   <rect x="0" y="0" width="73" height="73" fill="#cfd6d9"/>
+   <path d="M -36 36 
+L 36 -36 
+M -30 42 
+L 42 -30 
+M -24 48 
+L 48 -24 
+M -18 54 
+L 54 -18 
+M -12 60 
+L 60 -12 
+M -6 66 
+L 66 -6 
+M 0 72 
+L 72 0 
+M 6 78 
+L 78 6 
+M 12 84 
+L 84 12 
+M 18 90 
+L 90 18 
+M 24 96 
+L 96 24 
+M 30 102 
+L 102 30 
+M 36 108 
+L 108 36 
+" style="fill: #7c8a8e; stroke: #7c8a8e; stroke-width: 1.0; stroke-linecap: butt; stroke-linejoin: miter"/>
+  </pattern>
+ </defs>
+</svg>
